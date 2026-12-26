@@ -30,11 +30,17 @@ const SLIDE_CAM_Y: float = 0.88
 var slot: int = 0
 var is_local: bool = true
 var is_bot: bool = false
+var is_remote_networked: bool = false
 var frozen: bool = false
 var alive: bool = true
 var mouse_sensitivity: float = 0.0022
 var base_fov: float = 84.0
-var bot_difficulty: int = 1 # 0 = Easy, 1 = Medium, 2 = Sweaty
+var bot_difficulty: int = 1
+
+# Remote interpolation & network send throttle
+var remote_target_pos: Vector3 = Vector3.ZERO
+var remote_target_yaw: float = 0.0
+var net_send_accum: float = 0.0
 
 # Health & Shield
 var shield: float = MAX_SHIELD
@@ -331,10 +337,11 @@ func _rebuild_weapon_viewmodel() -> void:
 			_add_part(weapon_pivot, Vector3(0, 0.018, -0.16), Vector3(0.072, 0.014, 0.18), accent)
 			muzzle_flash_mesh.position = Vector3(0, 0.018, -0.53)
 
-func setup_player(p_slot: int, p_local: bool, p_bot: bool, p_bot_diff: int = 1) -> void:
+func setup_player(p_slot: int, p_local: bool, p_bot: bool, p_bot_diff: int = 1, p_remote: bool = false) -> void:
 	slot = p_slot
 	is_local = p_local
 	is_bot = p_bot
+	is_remote_networked = p_remote
 	bot_difficulty = p_bot_diff
 	if character_visuals:
 		character_visuals.visible = not is_local
@@ -346,6 +353,8 @@ func setup_player(p_slot: int, p_local: bool, p_bot: bool, p_bot_diff: int = 1) 
 
 func reset_for_round(spawn_xf: Transform3D, new_weapon_id: String) -> void:
 	global_transform = spawn_xf
+	remote_target_pos = spawn_xf.origin
+	remote_target_yaw = rotation.y
 	velocity = Vector3.ZERO
 	shield = MAX_SHIELD
 	health = MAX_HEALTH
@@ -400,8 +409,24 @@ func _physics_process(delta: float) -> void:
 		_process_local_movement(delta)
 		_process_local_combat(delta)
 		_update_camera_and_viewmodel(delta)
+		if NetworkManager.is_online_match:
+			net_send_accum += delta
+			if net_send_accum >= 0.033:
+				net_send_accum = 0.0
+				NetworkManager.send_player_state(global_position, rotation.y, head.rotation.x, slide_timer > 0.0)
 	elif is_bot:
 		_process_bot_ai(delta)
+	elif is_remote_networked:
+		global_position = global_position.lerp(remote_target_pos, clampf(delta * 18.0, 0.0, 1.0))
+		rotation.y = lerp_angle(rotation.y, remote_target_yaw, clampf(delta * 18.0, 0.0, 1.0))
+
+func apply_remote_state(pos: Vector3, rot_y: float, _head_x: float, _sliding: bool) -> void:
+	remote_target_pos = pos
+	remote_target_yaw = rot_y
+
+func play_remote_shot(from_pos: Vector3, to_pos: Vector3, w_id: String) -> void:
+	_spawn_tracer(from_pos, to_pos)
+	SfxManager.play("shoot_" + w_id, -10.0, randf_range(0.95, 1.05))
 
 func _update_shield_regen(delta: float) -> void:
 	time_since_damage += delta
@@ -606,6 +631,8 @@ func _fire_single_shot() -> void:
 			var is_headshot := hit_height >= 1.36
 			var dmg := float(weapon_def["head_damage"] if is_headshot else weapon_def["body_damage"])
 			var broke := target_player.apply_damage(dmg, slot, is_headshot)
+			if is_local and target_player.is_remote_networked:
+				NetworkManager.send_hit(dmg, is_headshot)
 			_spawn_impact_spark(tracer_end, Color(0.22, 0.85, 1.0) if (target_player.shield > 0.0 or broke) else Color(1.0, 0.25, 0.25))
 			if is_local:
 				if broke:
@@ -618,7 +645,10 @@ func _fire_single_shot() -> void:
 		else:
 			_spawn_impact_spark(tracer_end, Color(1.0, 0.85, 0.4))
 
-	_spawn_tracer(origin + camera.global_transform.basis.x * 0.14 - camera.global_transform.basis.y * 0.08, tracer_end)
+	var tracer_start := origin + camera.global_transform.basis.x * 0.14 - camera.global_transform.basis.y * 0.08
+	_spawn_tracer(tracer_start, tracer_end)
+	if is_local and NetworkManager.is_online_match:
+		NetworkManager.send_shot(tracer_start, tracer_end, weapon_id)
 
 	# Predictable vertical recoil + viewmodel kickback
 	var pitch_kick := deg_to_rad(float(weapon_def["recoil_pitch"])) * (0.72 if is_ads else 1.0)
