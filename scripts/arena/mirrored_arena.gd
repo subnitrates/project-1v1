@@ -1,25 +1,28 @@
 extends Node3D
 class_name MirroredArena
 
-# 180-degree rotationally symmetrical 3-lane greybox arena (44m x 30m).
-# Every structure placed at (x, y, z) is automatically mirrored to (-x, y, -z)
-# so neither player has any map or spawn advantage.
+# Polished 180-degree rotationally symmetrical 3-lane arena (46m x 32m).
+# Features procedural tactical grid textures, smooth angled ramps to mid bridge,
+# sky/rim lighting, glowing side trim strips, tactical cover & head-glitch crates,
+# and a pulsing Center Overtime Capture Zone.
 
-const ARENA_LENGTH: float = 44.0 # Z axis: -22 to +22
-const ARENA_WIDTH: float = 30.0  # X axis: -15 to +15
-const WALL_HEIGHT: float = 6.0
+const ARENA_LENGTH: float = 46.0 # Z axis: -23 to +23
+const ARENA_WIDTH: float = 32.0  # X axis: -16 to +16
+const WALL_HEIGHT: float = 6.5
 const OT_ZONE_RADIUS: float = 3.2
 
 var spawn_transforms: Array[Transform3D] = []
 var overtime_zone_mesh: MeshInstance3D
 var overtime_zone_material: StandardMaterial3D
+var ot_pulse_time: float = 0.0
 
 var mat_floor: StandardMaterial3D
 var mat_wall: StandardMaterial3D
 var mat_cover: StandardMaterial3D
+var mat_bridge: StandardMaterial3D
 var mat_accent_a: StandardMaterial3D
 var mat_accent_b: StandardMaterial3D
-var mat_bridge: StandardMaterial3D
+var mat_neon_white: StandardMaterial3D
 
 func _ready() -> void:
 	_init_materials()
@@ -29,45 +32,102 @@ func _ready() -> void:
 	_build_overtime_zone()
 	_setup_spawns()
 
-func _init_materials() -> void:
-	mat_floor = _make_mat(Color(0.11, 0.13, 0.17), 0.85)
-	mat_wall = _make_mat(Color(0.18, 0.21, 0.27), 0.75)
-	mat_cover = _make_mat(Color(0.28, 0.33, 0.41), 0.65)
-	mat_bridge = _make_mat(Color(0.22, 0.27, 0.35), 0.6)
-	mat_accent_a = _make_mat(Color(0.22, 0.74, 0.97), 0.4, Color(0.1, 0.35, 0.5))
-	mat_accent_b = _make_mat(Color(0.96, 0.62, 0.04), 0.4, Color(0.45, 0.25, 0.02))
+func _process(delta: float) -> void:
+	if overtime_zone_mesh and overtime_zone_mesh.visible and overtime_zone_material:
+		ot_pulse_time += delta * 4.0
+		overtime_zone_material.emission_energy_multiplier = 1.4 + sin(ot_pulse_time) * 0.55
 
-func _make_mat(albedo: Color, roughness: float, emission: Color = Color.BLACK) -> StandardMaterial3D:
+func _make_grid_texture(base_col: Color, line_col: Color, sub_line_col: Color, size: int = 128) -> ImageTexture:
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	img.fill(base_col)
+	for x in range(size):
+		for y in range(size):
+			if x < 3 or y < 3:
+				img.set_pixel(x, y, line_col)
+			elif x == size / 2 or y == size / 2:
+				img.set_pixel(x, y, sub_line_col)
+	return ImageTexture.create_from_image(img)
+
+func _init_materials() -> void:
+	mat_floor = _make_textured_mat(
+		Color(0.11, 0.13, 0.17),
+		Color(0.19, 0.23, 0.30),
+		Color(0.14, 0.17, 0.22),
+		0.72,
+		0.45
+	)
+	mat_wall = _make_textured_mat(
+		Color(0.16, 0.19, 0.25),
+		Color(0.24, 0.28, 0.36),
+		Color(0.19, 0.22, 0.29),
+		0.78,
+		0.35
+	)
+	mat_cover = _make_textured_mat(
+		Color(0.25, 0.30, 0.38),
+		Color(0.36, 0.42, 0.52),
+		Color(0.29, 0.34, 0.43),
+		0.55,
+		0.65
+	)
+	mat_bridge = _make_textured_mat(
+		Color(0.19, 0.24, 0.32),
+		Color(0.30, 0.38, 0.49),
+		Color(0.22, 0.28, 0.37),
+		0.48,
+		0.5
+	)
+	mat_accent_a = _make_emissive_mat(Color(0.22, 0.74, 0.97), 1.8)
+	mat_accent_b = _make_emissive_mat(Color(0.96, 0.62, 0.04), 1.8)
+	mat_neon_white = _make_emissive_mat(Color(0.88, 0.94, 1.0), 1.4)
+
+var sun_light: DirectionalLight3D
+
+func _make_textured_mat(base_c: Color, line_c: Color, sub_c: Color, roughness: float, uv_scale: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_color = albedo
+	m.albedo_texture = _make_grid_texture(base_c, line_c, sub_c, 64)
+	m.uv1_scale = Vector3(uv_scale * 2.5, uv_scale * 2.5, uv_scale * 2.5)
 	m.roughness = roughness
-	if emission != Color.BLACK:
-		m.emission_enabled = true
-		m.emission = emission
-		m.emission_energy_multiplier = 0.8
+	m.metallic = 0.05
+	return m
+
+func _make_emissive_mat(col: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.25
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = energy
 	return m
 
 func _build_lighting() -> void:
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50.0, 35.0, 0.0)
-	sun.light_energy = 1.25
-	sun.shadow_enabled = true
-	add_child(sun)
+	sun_light = DirectionalLight3D.new()
+	sun_light.rotation_degrees = Vector3(-52.0, 32.0, 0.0)
+	sun_light.light_energy = 1.35
+	sun_light.light_color = Color(1.0, 0.97, 0.92)
+	sun_light.shadow_enabled = true
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	add_child(sun_light)
 
+	# Lightweight flat competitive sky (zero post-processing bloom/glow overhead)
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color(0.06, 0.08, 0.12)
+	e.background_color = Color(0.07, 0.10, 0.16)
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color(0.35, 0.42, 0.55)
-	e.ambient_light_energy = 0.75
+	e.ambient_light_color = Color(0.45, 0.54, 0.68)
+	e.ambient_light_energy = 0.72
 	env.environment = e
 	add_child(env)
 
-func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_y_deg: float = 0.0) -> StaticBody3D:
+func set_shadows_enabled(enabled: bool) -> void:
+	if sun_light:
+		sun_light.shadow_enabled = enabled
+
+func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO) -> StaticBody3D:
 	var body := StaticBody3D.new()
 	body.position = pos
-	body.rotation_degrees.y = rot_y_deg
+	body.rotation_degrees = rot_deg
 
 	var mesh_inst := MeshInstance3D.new()
 	var box := BoxMesh.new()
@@ -85,10 +145,10 @@ func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_y_deg: float = 0.0
 	add_child(body)
 	return body
 
-func _add_mirrored_box(pos: Vector3, size: Vector3, mat_a: Material, mat_b: Material = null, rot_y_deg: float = 0.0) -> void:
-	_add_box(pos, size, mat_a, rot_y_deg)
+func _add_mirrored_box(pos: Vector3, size: Vector3, mat_a: Material, mat_b: Material = null, rot_deg: Vector3 = Vector3.ZERO) -> void:
+	_add_box(pos, size, mat_a, rot_deg)
 	var m_b := mat_b if mat_b != null else mat_a
-	_add_box(Vector3(-pos.x, pos.y, -pos.z), size, m_b, rot_y_deg + 180.0)
+	_add_box(Vector3(-pos.x, pos.y, -pos.z), size, m_b, Vector3(rot_deg.x, rot_deg.y + 180.0, rot_deg.z))
 
 func _build_arena_shell() -> void:
 	# Main floor
@@ -99,39 +159,50 @@ func _build_arena_shell() -> void:
 	_add_box(Vector3(-ARENA_WIDTH * 0.5 - 0.5, WALL_HEIGHT * 0.5, 0), Vector3(1.0, WALL_HEIGHT, ARENA_LENGTH), mat_wall)
 	_add_box(Vector3(ARENA_WIDTH * 0.5 + 0.5, WALL_HEIGHT * 0.5, 0), Vector3(1.0, WALL_HEIGHT, ARENA_LENGTH), mat_wall)
 
+	# Glowing horizon trim strips along side walls for spatial orientation
+	_add_mirrored_box(Vector3(ARENA_WIDTH * 0.5 - 0.08, 3.8, 11.5), Vector3(0.16, 0.16, 22.0), mat_accent_a, mat_accent_b)
+	_add_mirrored_box(Vector3(-ARENA_WIDTH * 0.5 + 0.08, 3.8, 11.5), Vector3(0.16, 0.16, 22.0), mat_accent_a, mat_accent_b)
+
+	# Centerline subtle divider strip on floor
+	_add_box(Vector3(0, 0.02, 0), Vector3(ARENA_WIDTH - 1.0, 0.04, 0.22), mat_neon_white)
+
 func _build_mirrored_geometry() -> void:
 	# Center elevated bridge platform (shared center, inherently symmetrical)
-	_add_box(Vector3(0, 2.2, 0), Vector3(6.5, 0.4, 7.5), mat_bridge)
-	# Bridge support pillars
-	_add_mirrored_box(Vector3(2.9, 1.1, 3.3), Vector3(0.7, 2.2, 0.7), mat_cover)
-	_add_mirrored_box(Vector3(-2.9, 1.1, 3.3), Vector3(0.7, 2.2, 0.7), mat_cover)
+	_add_box(Vector3(0, 2.2, 0), Vector3(7.0, 0.4, 8.0), mat_bridge)
+	# Glowing edge trim on bridge
+	_add_box(Vector3(3.45, 2.42, 0), Vector3(0.12, 0.08, 8.0), mat_neon_white)
+	_add_box(Vector3(-3.45, 2.42, 0), Vector3(0.12, 0.08, 8.0), mat_neon_white)
 
-	# Dual ramps leading up to the center bridge from each side
-	_add_mirrored_box(Vector3(0, 1.05, 7.2), Vector3(4.0, 0.35, 7.8), mat_bridge, mat_bridge, 0.0)
-	# Tilt ramps smoothly with stepped ramp geometry (walkable without stair snag)
-	for i in range(6):
-		var t := float(i + 1) / 6.0
-		var z_pos := 10.5 - t * 6.5
-		var y_h := t * 2.2
-		_add_mirrored_box(Vector3(0, y_h * 0.5, z_pos), Vector3(4.2, y_h, 1.25), mat_bridge)
+	# Bridge support pillars (walkable underpass beneath mid!)
+	_add_mirrored_box(Vector3(3.1, 1.1, 3.5), Vector3(0.7, 2.2, 0.7), mat_cover)
+	_add_mirrored_box(Vector3(-3.1, 1.1, 3.5), Vector3(0.7, 2.2, 0.7), mat_cover)
 
-	# Spawn protection wall (prevents instant spawn-to-spawn line of sight)
-	_add_mirrored_box(Vector3(0, 1.4, 15.5), Vector3(5.6, 2.8, 1.0), mat_cover)
-	# Glowing spawn accent strip
-	_add_mirrored_box(Vector3(0, 0.05, 19.0), Vector3(6.0, 0.1, 0.6), mat_accent_a, mat_accent_b)
+	# Smooth angled ramps up to center bridge (rotated 19 degrees for buttery sprint/slide)
+	# Bridge top is y=2.4 at z=4.0; floor is y=0.0 at z=11.0 (length ~7.4m, angle ~19 deg)
+	_add_mirrored_box(Vector3(0, 1.08, 7.45), Vector3(4.2, 0.32, 7.6), mat_bridge, mat_bridge, Vector3(18.5, 0.0, 0.0))
 
-	# Left & right lane divider walls (3-lane structure)
-	_add_mirrored_box(Vector3(7.2, 2.0, 7.5), Vector3(1.0, 4.0, 8.5), mat_wall)
-	_add_mirrored_box(Vector3(-7.2, 2.0, 7.5), Vector3(1.0, 4.0, 8.5), mat_wall)
+	# Spawn protection wall with clean side peek lanes
+	_add_mirrored_box(Vector3(0, 1.5, 16.0), Vector3(6.0, 3.0, 1.0), mat_cover)
+	_add_mirrored_box(Vector3(0, 2.85, 16.52), Vector3(5.6, 0.16, 0.12), mat_accent_a, mat_accent_b)
 
-	# Flank head-glitch crates and mid-lane cover boxes
-	_add_mirrored_box(Vector3(11.2, 0.75, 4.5), Vector3(2.4, 1.5, 2.0), mat_cover)
-	_add_mirrored_box(Vector3(-11.2, 0.75, 10.5), Vector3(2.4, 1.5, 2.0), mat_cover)
-	_add_mirrored_box(Vector3(4.2, 0.65, 11.8), Vector3(1.8, 1.3, 1.8), mat_cover)
-	_add_mirrored_box(Vector3(-4.2, 0.65, 11.8), Vector3(1.8, 1.3, 1.8), mat_cover)
+	# Glowing spawn pad
+	_add_mirrored_box(Vector3(0, 0.03, 19.5), Vector3(5.2, 0.06, 2.6), mat_accent_a, mat_accent_b)
+
+	# 3-lane divider walls with tactical sightline gaps
+	_add_mirrored_box(Vector3(7.6, 2.1, 8.2), Vector3(1.0, 4.2, 7.6), mat_wall)
+	_add_mirrored_box(Vector3(-7.6, 2.1, 8.2), Vector3(1.0, 4.2, 7.6), mat_wall)
+
+	# Flank high-cover pillars & angled barriers
+	_add_mirrored_box(Vector3(11.8, 1.0, 3.8), Vector3(2.4, 2.0, 1.6), mat_cover, mat_cover, Vector3(0, 18.0, 0))
+	_add_mirrored_box(Vector3(-11.8, 0.75, 11.2), Vector3(2.6, 1.5, 1.8), mat_cover, mat_cover, Vector3(0, -15.0, 0))
+
+	# Mid-lane head-glitch cover boxes (waist-high + stacked tactical crate)
+	_add_mirrored_box(Vector3(4.5, 0.65, 12.2), Vector3(1.9, 1.3, 1.8), mat_cover)
+	_add_mirrored_box(Vector3(-4.5, 0.65, 12.2), Vector3(1.9, 1.3, 1.8), mat_cover)
+	_add_mirrored_box(Vector3(-5.1, 1.55, 12.6), Vector3(0.9, 0.55, 0.9), mat_cover)
 
 	# Bridge side waist-high cover rails
-	_add_mirrored_box(Vector3(2.9, 2.95, 0.0), Vector3(0.4, 1.1, 4.0), mat_cover)
+	_add_mirrored_box(Vector3(3.15, 2.95, 0.0), Vector3(0.4, 1.1, 4.4), mat_cover)
 
 func _build_overtime_zone() -> void:
 	overtime_zone_mesh = MeshInstance3D.new()
@@ -144,7 +215,7 @@ func _build_overtime_zone() -> void:
 
 	overtime_zone_material = StandardMaterial3D.new()
 	overtime_zone_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	overtime_zone_material.albedo_color = Color(0.96, 0.62, 0.04, 0.35)
+	overtime_zone_material.albedo_color = Color(0.96, 0.62, 0.04, 0.42)
 	overtime_zone_material.emission_enabled = true
 	overtime_zone_material.emission = Color(0.96, 0.62, 0.04)
 	overtime_zone_material.emission_energy_multiplier = 1.6
@@ -161,8 +232,8 @@ func is_in_overtime_zone(world_pos: Vector3) -> bool:
 	return flat_dist <= OT_ZONE_RADIUS and world_pos.y >= 1.8
 
 func _setup_spawns() -> void:
-	var s0 := Transform3D(Basis.IDENTITY, Vector3(0.0, 1.1, 18.5))
-	var s1 := Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 1.1, -18.5))
+	var s0 := Transform3D(Basis.IDENTITY, Vector3(0.0, 1.1, 19.5))
+	var s1 := Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, 1.1, -19.5))
 	spawn_transforms = [s0, s1]
 
 func get_spawn_transform(slot: int) -> Transform3D:

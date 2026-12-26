@@ -1,31 +1,31 @@
 extends CharacterBody3D
 class_name PlayerController
 
-# Arena-Tactical Hybrid FPS Controller:
-# - Sprint, Slide (crouch while sprinting), Jump-peek
-# - ADS FOV zoom, predictable recoil, 5-weapon shared loadout
-# - Halo-style 50 HP + 100 Recharging Shield (4.0s delay)
-# - Supports Local Player, Remote Networked Player, and AI Practice Bot
+# Upgraded Arena-Tactical Hybrid FPS Controller:
+# - Multi-part 3D weapon viewmodels with sway, bob, recoil kickback, muzzle flash, reload dip
+# - Sprint, Slide (with camera roll tilt), Jump-peek, ADS FOV zoom
+# - Halo-style 50 HP + 100 Recharging Shield (4.0s delay) with visual aura & SFX
+# - Stylized Spartan/Tactical opponent silhouette + difficulty-scaled Practice Bot AI
 
 signal died(victim_slot: int, killer_slot: int, was_headshot: bool)
-signal hit_confirmed(was_headshot: bool, shield_broken: bool)
-signal stats_changed(shield: float, health: float, ammo: int, max_ammo: int, reloading: bool, weapon_name: String, is_scoped_ads: bool)
+signal hit_confirmed(was_headshot: bool, shield_broken: bool, damage: float)
+signal took_damage(amount: float, shield_broken: bool)
+signal stats_changed(shield: float, health: float, ammo: int, max_ammo: int, reloading: bool, weapon_name: String, is_scoped_ads: bool, crosshair_spread: float)
 
-const WALK_SPEED: float = 7.2
-const SPRINT_SPEED: float = 9.6
-const SLIDE_SPEED: float = 13.5
+const WALK_SPEED: float = 7.4
+const SPRINT_SPEED: float = 9.8
+const SLIDE_SPEED: float = 14.0
 const SLIDE_DURATION: float = 0.65
-const JUMP_VELOCITY: float = 5.6
-const GRAVITY: float = 15.5
+const JUMP_VELOCITY: float = 5.7
+const GRAVITY: float = 15.8
 
 const MAX_SHIELD: float = 100.0
 const MAX_HEALTH: float = 50.0
 const SHIELD_REGEN_DELAY: float = 4.0
-const SHIELD_REGEN_RATE: float = 35.0
+const SHIELD_REGEN_RATE: float = 36.0
 
-const STAND_CAM_Y: float = 1.55
+const STAND_CAM_Y: float = 1.56
 const SLIDE_CAM_Y: float = 0.88
-const DEFAULT_FOV: float = 82.0
 
 var slot: int = 0
 var is_local: bool = true
@@ -33,16 +33,29 @@ var is_bot: bool = false
 var frozen: bool = false
 var alive: bool = true
 var mouse_sensitivity: float = 0.0022
+var base_fov: float = 84.0
+var bot_difficulty: int = 1 # 0 = Easy, 1 = Medium, 2 = Sweaty
 
 # Health & Shield
 var shield: float = MAX_SHIELD
 var health: float = MAX_HEALTH
 var time_since_damage: float = 99.0
+var was_recharging: bool = false
 
-# Movement state
+# Movement & feel state
 var slide_timer: float = 0.0
 var slide_dir: Vector3 = Vector3.ZERO
 var is_ads: bool = false
+var bob_time: float = 0.0
+var step_timer: float = 0.0
+var sway_offset: Vector2 = Vector2.ZERO
+var recoil_kick_z: float = 0.0
+var recoil_kick_rot: float = 0.0
+var muzzle_flash_timer: float = 0.0
+var crosshair_bloom: float = 0.0
+var hud_sync_accum: float = 0.0
+var last_emitted_spread: float = -1.0
+var last_emitted_scoped: bool = false
 
 # Weapon state
 var weapon_id: String = "assault_rifle"
@@ -53,20 +66,21 @@ var reload_timer: float = 0.0
 var fire_cooldown: float = 0.0
 var burst_remaining: int = 0
 var burst_timer: float = 0.0
-var recoil_offset_pitch: float = 0.0
 
 # Bot AI state
 var bot_target: PlayerController = null
 var bot_strafe_dir: float = 1.0
 var bot_decision_timer: float = 0.0
 var bot_fire_delay: float = 0.0
+var bot_jump_timer: float = 2.0
 
-# Scene components (built procedurally so no external mesh dependencies are required)
+# Scene nodes
 var head: Node3D
 var camera: Camera3D
-var viewmodel: MeshInstance3D
-var body_mesh: MeshInstance3D
-var head_mesh: MeshInstance3D
+var weapon_pivot: Node3D
+var muzzle_flash_mesh: MeshInstance3D
+var muzzle_light: OmniLight3D
+var character_visuals: Node3D
 var shield_aura_mesh: MeshInstance3D
 var body_collision: CollisionShape3D
 
@@ -76,72 +90,185 @@ func _ready() -> void:
 	_emit_stats()
 
 func _build_character_nodes() -> void:
-	# Capsule collision
 	body_collision = CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.38
-	cap.height = 1.75
+	cap.height = 1.76
 	body_collision.shape = cap
-	body_collision.position = Vector3(0, 0.875, 0)
+	body_collision.position = Vector3(0, 0.88, 0)
 	add_child(body_collision)
 
-	# Visual body (hidden for local player camera, visible for opponent/bot)
-	body_mesh = MeshInstance3D.new()
-	var torso := CapsuleMesh.new()
-	torso.radius = 0.35
-	torso.height = 1.35
-	body_mesh.mesh = torso
-	body_mesh.position = Vector3(0, 0.72, 0)
-	var bmat := StandardMaterial3D.new()
-	bmat.albedo_color = Color(0.92, 0.25, 0.28) if slot == 1 else Color(0.22, 0.74, 0.97)
-	body_mesh.material_override = bmat
-	body_mesh.visible = not is_local
-	add_child(body_mesh)
+	# Stylized tactical armored opponent model (hidden for local player)
+	character_visuals = Node3D.new()
+	character_visuals.visible = not is_local
+	add_child(character_visuals)
+	_rebuild_opponent_visuals()
 
-	# Visual head sphere
-	head_mesh = MeshInstance3D.new()
-	var h_sphere := SphereMesh.new()
-	h_sphere.radius = 0.22
-	h_sphere.height = 0.44
-	head_mesh.mesh = h_sphere
-	head_mesh.position = Vector3(0, 1.58, 0)
-	var hmat := StandardMaterial3D.new()
-	hmat.albedo_color = Color(0.95, 0.88, 0.78)
-	head_mesh.material_override = hmat
-	head_mesh.visible = not is_local
-	add_child(head_mesh)
-
-	# First-person head pivot & camera
+	# First-person head & camera
 	head = Node3D.new()
 	head.position = Vector3(0, STAND_CAM_Y, 0)
 	add_child(head)
 
 	camera = Camera3D.new()
-	camera.fov = DEFAULT_FOV
+	camera.fov = base_fov
 	camera.current = is_local
 	head.add_child(camera)
 
-	# Simple 3D weapon viewmodel
-	viewmodel = MeshInstance3D.new()
-	viewmodel.position = Vector3(0.26, -0.22, -0.45)
-	viewmodel.visible = is_local
-	camera.add_child(viewmodel)
+	# Weapon pivot attached to camera
+	weapon_pivot = Node3D.new()
+	weapon_pivot.position = Vector3(0.24, -0.21, -0.44)
+	weapon_pivot.visible = is_local
+	camera.add_child(weapon_pivot)
 
-func setup_player(p_slot: int, p_local: bool, p_bot: bool) -> void:
+	# Muzzle flash visual + brief light
+	muzzle_flash_mesh = MeshInstance3D.new()
+	var fm := SphereMesh.new()
+	fm.radius = 0.065
+	fm.height = 0.13
+	muzzle_flash_mesh.mesh = fm
+	var fmat := StandardMaterial3D.new()
+	fmat.albedo_color = Color(1.0, 0.92, 0.55)
+	fmat.emission_enabled = true
+	fmat.emission = Color(1.0, 0.78, 0.25)
+	fmat.emission_energy_multiplier = 4.0
+	muzzle_flash_mesh.material_override = fmat
+	muzzle_flash_mesh.position = Vector3(0, 0.03, -0.45)
+	muzzle_flash_mesh.visible = false
+	weapon_pivot.add_child(muzzle_flash_mesh)
+
+	muzzle_light = null
+
+func _rebuild_opponent_visuals() -> void:
+	for c in character_visuals.get_children():
+		c.queue_free()
+
+	var armor_col := Color(0.88, 0.24, 0.28) if slot == 1 else Color(0.20, 0.68, 0.95)
+	var dark_mat := StandardMaterial3D.new()
+	dark_mat.albedo_color = Color(0.14, 0.16, 0.20)
+	dark_mat.roughness = 0.65
+
+	var armor_mat := StandardMaterial3D.new()
+	armor_mat.albedo_color = armor_col
+	armor_mat.roughness = 0.35
+	armor_mat.metallic = 0.35
+
+	var visor_mat := StandardMaterial3D.new()
+	visor_mat.albedo_color = Color(1.0, 0.82, 0.22)
+	visor_mat.emission_enabled = true
+	visor_mat.emission = Color(1.0, 0.75, 0.15)
+	visor_mat.emission_energy_multiplier = 1.6
+
+	# Legs
+	_add_part(character_visuals, Vector3(-0.14, 0.42, 0), Vector3(0.18, 0.82, 0.2), dark_mat)
+	_add_part(character_visuals, Vector3(0.14, 0.42, 0), Vector3(0.18, 0.82, 0.2), dark_mat)
+	# Armored torso
+	_add_part(character_visuals, Vector3(0, 1.05, 0), Vector3(0.52, 0.58, 0.30), armor_mat)
+	# Shoulder pads
+	_add_part(character_visuals, Vector3(-0.34, 1.24, 0), Vector3(0.18, 0.22, 0.26), armor_mat)
+	_add_part(character_visuals, Vector3(0.34, 1.24, 0), Vector3(0.18, 0.22, 0.26), armor_mat)
+	# Helmet & glowing Spartan visor
+	_add_part(character_visuals, Vector3(0, 1.56, 0), Vector3(0.32, 0.34, 0.34), armor_mat)
+	_add_part(character_visuals, Vector3(0, 1.57, -0.15), Vector3(0.26, 0.13, 0.08), visor_mat)
+	# Held rifle silhouette
+	_add_part(character_visuals, Vector3(0.24, 1.12, -0.34), Vector3(0.08, 0.11, 0.58), dark_mat)
+
+	# Translucent shield energy aura (disappears when opponent's shield is broken!)
+	shield_aura_mesh = MeshInstance3D.new()
+	var cap_m := CapsuleMesh.new()
+	cap_m.radius = 0.44
+	cap_m.height = 1.84
+	shield_aura_mesh.mesh = cap_m
+	shield_aura_mesh.position = Vector3(0, 0.92, 0)
+	var smat := StandardMaterial3D.new()
+	smat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smat.albedo_color = Color(0.22, 0.78, 1.0, 0.14)
+	smat.emission_enabled = true
+	smat.emission = Color(0.22, 0.78, 1.0)
+	smat.emission_energy_multiplier = 0.9
+	shield_aura_mesh.material_override = smat
+	character_visuals.add_child(shield_aura_mesh)
+
+func _add_part(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.position = pos
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+func _rebuild_weapon_viewmodel() -> void:
+	if weapon_pivot == null:
+		return
+	for c in weapon_pivot.get_children():
+		if c != muzzle_flash_mesh and c != muzzle_light:
+			c.queue_free()
+
+	var gun_dark := StandardMaterial3D.new()
+	gun_dark.albedo_color = Color(0.12, 0.14, 0.18)
+	gun_dark.roughness = 0.4
+	gun_dark.metallic = 0.55
+
+	var gun_metal := StandardMaterial3D.new()
+	gun_metal.albedo_color = Color(0.24, 0.28, 0.34)
+	gun_metal.roughness = 0.32
+	gun_metal.metallic = 0.75
+
+	var accent_col: Color = weapon_def.get("color", Color(0.22, 0.74, 0.97))
+	var accent := StandardMaterial3D.new()
+	accent.albedo_color = accent_col
+	accent.emission_enabled = true
+	accent.emission = accent_col
+	accent.emission_energy_multiplier = 1.5
+
+	match weapon_id:
+		"sniper":
+			_add_part(weapon_pivot, Vector3(0, 0, -0.05), Vector3(0.075, 0.11, 0.52), gun_dark)
+			_add_part(weapon_pivot, Vector3(0, 0.02, -0.48), Vector3(0.035, 0.035, 0.48), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.095, -0.06), Vector3(0.055, 0.055, 0.30), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.04, -0.18), Vector3(0.082, 0.018, 0.26), accent)
+			_add_part(weapon_pivot, Vector3(0, -0.09, -0.04), Vector3(0.045, 0.12, 0.09), gun_metal)
+			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.74)
+		"battle_rifle":
+			_add_part(weapon_pivot, Vector3(0, 0, -0.04), Vector3(0.08, 0.12, 0.46), gun_dark)
+			_add_part(weapon_pivot, Vector3(0, 0.02, -0.36), Vector3(0.04, 0.04, 0.28), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.09, -0.02), Vector3(0.05, 0.06, 0.24), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.03, -0.14), Vector3(0.088, 0.02, 0.22), accent)
+			_add_part(weapon_pivot, Vector3(0, -0.09, 0.10), Vector3(0.05, 0.13, 0.09), gun_dark)
+			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.52)
+		"hand_cannon":
+			_add_part(weapon_pivot, Vector3(0, 0.02, -0.08), Vector3(0.055, 0.075, 0.28), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, -0.06, 0.02), Vector3(0.048, 0.13, 0.085), gun_dark)
+			_add_part(weapon_pivot, Vector3(0, 0.055, -0.10), Vector3(0.06, 0.014, 0.18), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.25)
+		"smg":
+			_add_part(weapon_pivot, Vector3(0, 0, -0.04), Vector3(0.07, 0.10, 0.34), gun_dark)
+			_add_part(weapon_pivot, Vector3(0, 0.01, -0.26), Vector3(0.036, 0.036, 0.14), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, -0.11, -0.08), Vector3(0.038, 0.18, 0.055), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.04, -0.08), Vector3(0.076, 0.016, 0.16), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.01, -0.36)
+		_:
+			# Assault Rifle
+			_add_part(weapon_pivot, Vector3(0, 0, -0.04), Vector3(0.078, 0.11, 0.44), gun_dark)
+			_add_part(weapon_pivot, Vector3(0, 0.015, -0.35), Vector3(0.038, 0.038, 0.24), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.078, -0.02), Vector3(0.048, 0.048, 0.14), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, -0.10, -0.10), Vector3(0.045, 0.16, 0.075), gun_metal)
+			_add_part(weapon_pivot, Vector3(0, 0.025, -0.15), Vector3(0.084, 0.018, 0.20), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.015, -0.49)
+
+func setup_player(p_slot: int, p_local: bool, p_bot: bool, p_bot_diff: int = 1) -> void:
 	slot = p_slot
 	is_local = p_local
 	is_bot = p_bot
-	if body_mesh:
-		body_mesh.visible = not is_local
-		var bmat := body_mesh.material_override as StandardMaterial3D
-		if bmat:
-			bmat.albedo_color = Color(0.92, 0.25, 0.28) if slot == 1 else Color(0.22, 0.74, 0.97)
-	if head_mesh:
-		head_mesh.visible = not is_local
+	bot_difficulty = p_bot_diff
+	if character_visuals:
+		character_visuals.visible = not is_local
+		_rebuild_opponent_visuals()
 	if camera:
 		camera.current = is_local
-	if viewmodel:
-		viewmodel.visible = is_local
+	if weapon_pivot:
+		weapon_pivot.visible = is_local
 
 func reset_for_round(spawn_xf: Transform3D, new_weapon_id: String) -> void:
 	global_transform = spawn_xf
@@ -149,15 +276,20 @@ func reset_for_round(spawn_xf: Transform3D, new_weapon_id: String) -> void:
 	shield = MAX_SHIELD
 	health = MAX_HEALTH
 	time_since_damage = 99.0
+	was_recharging = false
 	alive = true
 	slide_timer = 0.0
 	is_ads = false
 	is_reloading = false
 	burst_remaining = 0
-	recoil_offset_pitch = 0.0
+	recoil_kick_z = 0.0
+	recoil_kick_rot = 0.0
+	crosshair_bloom = 0.0
 	if head:
 		head.rotation = Vector3.ZERO
 		head.position.y = STAND_CAM_Y
+	if shield_aura_mesh:
+		shield_aura_mesh.visible = true
 	equip_weapon(new_weapon_id)
 	_emit_stats()
 
@@ -168,14 +300,7 @@ func equip_weapon(new_weapon_id: String) -> void:
 	is_reloading = false
 	fire_cooldown = 0.0
 	burst_remaining = 0
-	if viewmodel:
-		var box := BoxMesh.new()
-		box.size = weapon_def["model_size"]
-		viewmodel.mesh = box
-		var wmat := StandardMaterial3D.new()
-		wmat.albedo_color = weapon_def["color"]
-		wmat.roughness = 0.35
-		viewmodel.material_override = wmat
+	_rebuild_weapon_viewmodel()
 	_emit_stats()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -184,9 +309,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if event is InputEventMouseMotion:
-		var sens := mouse_sensitivity * (0.55 if is_ads else 1.0)
+		var sens := mouse_sensitivity * (0.52 if is_ads else 1.0)
 		rotate_y(-event.relative.x * sens)
 		head.rotation.x = clampf(head.rotation.x - event.relative.y * sens, deg_to_rad(-85.0), deg_to_rad(85.0))
+		sway_offset.x = clampf(sway_offset.x - event.relative.x * 0.00055, -0.045, 0.045)
+		sway_offset.y = clampf(sway_offset.y + event.relative.y * 0.00045, -0.035, 0.035)
 
 func _physics_process(delta: float) -> void:
 	if not alive:
@@ -205,13 +332,28 @@ func _physics_process(delta: float) -> void:
 func _update_shield_regen(delta: float) -> void:
 	time_since_damage += delta
 	if time_since_damage >= SHIELD_REGEN_DELAY and shield < MAX_SHIELD:
+		if not was_recharging and is_local:
+			SfxManager.play("shield_recharge", -9.0)
+		was_recharging = true
 		shield = minf(MAX_SHIELD, shield + SHIELD_REGEN_RATE * delta)
+		if shield_aura_mesh:
+			shield_aura_mesh.visible = shield > 1.0
 		if is_local:
 			_emit_stats()
+	else:
+		was_recharging = false
 
 func _update_weapon_timers(delta: float) -> void:
 	if fire_cooldown > 0.0:
 		fire_cooldown = maxf(0.0, fire_cooldown - delta)
+
+	if muzzle_flash_timer > 0.0:
+		muzzle_flash_timer -= delta
+		if muzzle_flash_timer <= 0.0:
+			if muzzle_flash_mesh:
+				muzzle_flash_mesh.visible = false
+			if muzzle_light:
+				muzzle_light.visible = false
 
 	if is_reloading:
 		reload_timer -= delta
@@ -219,6 +361,7 @@ func _update_weapon_timers(delta: float) -> void:
 			is_reloading = false
 			ammo = int(weapon_def["mag_size"])
 			if is_local:
+				SfxManager.play("reload", -8.0, 1.15)
 				_emit_stats()
 
 	if burst_remaining > 0:
@@ -229,15 +372,18 @@ func _update_weapon_timers(delta: float) -> void:
 			if ammo > 0:
 				_fire_single_shot()
 
-	recoil_offset_pitch = lerpf(recoil_offset_pitch, 0.0, clampf(delta * 10.0, 0.0, 1.0))
+	recoil_kick_z = lerpf(recoil_kick_z, 0.0, clampf(delta * 16.0, 0.0, 1.0))
+	recoil_kick_rot = lerpf(recoil_kick_rot, 0.0, clampf(delta * 14.0, 0.0, 1.0))
+	sway_offset = sway_offset.lerp(Vector2.ZERO, clampf(delta * 10.0, 0.0, 1.0))
+	crosshair_bloom = lerpf(crosshair_bloom, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 
 func _process_local_movement(delta: float) -> void:
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 
 	if frozen or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-		velocity.x = move_toward(velocity.x, 0.0, 20.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 20.0 * delta)
+		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
+		velocity.z = move_toward(velocity.z, 0.0, 22.0 * delta)
 		move_and_slide()
 		return
 
@@ -247,10 +393,10 @@ func _process_local_movement(delta: float) -> void:
 	var sprinting := Input.is_action_pressed("sprint") and input_vec.y < -0.1 and not is_ads
 	var move_mult := float(weapon_def.get("move_speed_mult", 1.0))
 
-	# Initiate slide if pressing crouch while sprinting on ground
 	if Input.is_action_just_pressed("crouch_slide") and is_on_floor() and sprinting and slide_timer <= 0.0:
 		slide_timer = SLIDE_DURATION
 		slide_dir = wish_dir if wish_dir.length() > 0.1 else -transform.basis.z
+		SfxManager.play("slide", -7.0)
 
 	if slide_timer > 0.0:
 		slide_timer -= delta
@@ -262,7 +408,7 @@ func _process_local_movement(delta: float) -> void:
 		var target_speed := (SPRINT_SPEED if sprinting else WALK_SPEED) * move_mult
 		if is_ads:
 			target_speed *= 0.72
-		var accel := 16.0 if is_on_floor() else 6.0
+		var accel := 18.0 if is_on_floor() else 6.5
 		if wish_dir.length() > 0.01:
 			velocity.x = move_toward(velocity.x, wish_dir.x * target_speed, accel * delta * 5.0)
 			velocity.z = move_toward(velocity.z, wish_dir.z * target_speed, accel * delta * 5.0)
@@ -273,8 +419,20 @@ func _process_local_movement(delta: float) -> void:
 	if Input.is_action_just_pressed("jump") and is_on_floor():
 		velocity.y = JUMP_VELOCITY
 		slide_timer = 0.0
+		SfxManager.play("jump", -11.0)
 
 	move_and_slide()
+
+	# Footstep cadence
+	var flat_speed := Vector2(velocity.x, velocity.z).length()
+	if is_on_floor() and flat_speed > 2.2 and slide_timer <= 0.0:
+		bob_time += delta * flat_speed * 1.45
+		step_timer -= delta
+		if step_timer <= 0.0:
+			step_timer = 0.30 if sprinting else 0.40
+			SfxManager.play("footstep", -14.0, randf_range(0.92, 1.08))
+	else:
+		bob_time = lerpf(bob_time, 0.0, delta * 5.0)
 
 func _process_local_combat(_delta: float) -> void:
 	if frozen or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -303,26 +461,58 @@ func _process_local_combat(_delta: float) -> void:
 
 func _update_camera_and_viewmodel(delta: float) -> void:
 	var target_cam_y := SLIDE_CAM_Y if slide_timer > 0.0 else STAND_CAM_Y
-	head.position.y = lerpf(head.position.y, target_cam_y, clampf(delta * 14.0, 0.0, 1.0))
+	head.position.y = lerpf(head.position.y, target_cam_y, clampf(delta * 15.0, 0.0, 1.0))
 
-	var target_fov := float(weapon_def["ads_fov"]) if is_ads else DEFAULT_FOV
-	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 14.0, 0.0, 1.0))
+	# Slide camera roll for crisp COD/Apex feel
+	var target_roll := deg_to_rad(-5.5) if slide_timer > 0.0 else 0.0
+	camera.rotation.z = lerpf(camera.rotation.z, target_roll, clampf(delta * 12.0, 0.0, 1.0))
+
+	var ads_fov := float(weapon_def["ads_fov"])
+	var target_fov := ads_fov if is_ads else (base_fov + (6.0 if slide_timer > 0.0 else 0.0))
+	camera.fov = lerpf(camera.fov, target_fov, clampf(delta * 15.0, 0.0, 1.0))
 
 	var scoped_ads := is_ads and bool(weapon_def["is_scoped"])
-	viewmodel.visible = is_local and not scoped_ads
-	var target_vm_pos := Vector3(0.0, -0.14, -0.36) if is_ads else Vector3(0.26, -0.22, -0.45)
-	viewmodel.position = viewmodel.position.lerp(target_vm_pos, clampf(delta * 16.0, 0.0, 1.0))
-	_emit_stats()
+	weapon_pivot.visible = is_local and not scoped_ads
+
+	var bob_x := sin(bob_time) * (0.004 if is_ads else 0.013)
+	var bob_y: float = absf(cos(bob_time)) * (0.004 if is_ads else 0.015)
+	var reload_dip := -0.16 if is_reloading else 0.0
+
+	var base_vm := Vector3(0.0, -0.145, -0.35) if is_ads else Vector3(0.24, -0.21, -0.44)
+	var target_vm := base_vm + Vector3(bob_x + sway_offset.x, -bob_y + sway_offset.y + reload_dip, recoil_kick_z)
+	weapon_pivot.position = weapon_pivot.position.lerp(target_vm, clampf(delta * 18.0, 0.0, 1.0))
+
+	var target_vm_rot := Vector3(recoil_kick_rot + (-0.45 if is_reloading else 0.0), 0.0, -0.18 if slide_timer > 0.0 else 0.0)
+	weapon_pivot.rotation = weapon_pivot.rotation.lerp(target_vm_rot, clampf(delta * 16.0, 0.0, 1.0))
+
+	# Only push HUD updates at ~30Hz or when spread/scope changes noticeably
+	hud_sync_accum += delta
+	if hud_sync_accum >= 0.033:
+		hud_sync_accum = 0.0
+		var cur_spread := _compute_crosshair_spread()
+		if absf(cur_spread - last_emitted_spread) > 0.35 or scoped_ads != last_emitted_scoped:
+			_emit_stats()
 
 func _start_reload() -> void:
 	is_reloading = true
 	reload_timer = float(weapon_def["reload_time"])
+	if is_local:
+		SfxManager.play("reload", -9.0, 0.9)
 	_emit_stats()
 
 func _fire_single_shot() -> void:
 	if ammo <= 0:
 		return
 	ammo -= 1
+	if is_local:
+		SfxManager.play("shoot_" + weapon_id, -5.0, randf_range(0.96, 1.04))
+
+	if muzzle_flash_mesh:
+		muzzle_flash_mesh.visible = true
+	if muzzle_light:
+		muzzle_light.visible = true
+	muzzle_flash_timer = 0.045
+
 	var origin := camera.global_position
 	var forward := -camera.global_transform.basis.z
 	var end_pos := origin + forward * 120.0
@@ -339,19 +529,32 @@ func _fire_single_shot() -> void:
 		if collider is PlayerController and collider != self:
 			var target_player: PlayerController = collider
 			var hit_height := tracer_end.y - target_player.global_position.y
-			var is_headshot := hit_height >= 1.38
+			var is_headshot := hit_height >= 1.36
 			var dmg := float(weapon_def["head_damage"] if is_headshot else weapon_def["body_damage"])
 			var broke := target_player.apply_damage(dmg, slot, is_headshot)
+			_spawn_impact_spark(tracer_end, Color(0.22, 0.85, 1.0) if (target_player.shield > 0.0 or broke) else Color(1.0, 0.25, 0.25))
 			if is_local:
-				hit_confirmed.emit(is_headshot, broke)
+				if broke:
+					SfxManager.play("shield_break", -4.0)
+				elif is_headshot:
+					SfxManager.play("hit_head", -4.0)
+				else:
+					SfxManager.play("hit_body", -6.0)
+				hit_confirmed.emit(is_headshot, broke, dmg)
+		else:
+			_spawn_impact_spark(tracer_end, Color(1.0, 0.85, 0.4))
 
 	_spawn_tracer(origin + camera.global_transform.basis.x * 0.14 - camera.global_transform.basis.y * 0.08, tracer_end)
 
-	# Predictable vertical recoil kick
-	var pitch_kick := deg_to_rad(float(weapon_def["recoil_pitch"])) * (0.75 if is_ads else 1.0)
+	# Predictable vertical recoil + viewmodel kickback
+	var pitch_kick := deg_to_rad(float(weapon_def["recoil_pitch"])) * (0.72 if is_ads else 1.0)
 	var yaw_kick := deg_to_rad(randf_range(-1.0, 1.0) * float(weapon_def["recoil_yaw"]))
 	head.rotation.x = clampf(head.rotation.x + pitch_kick, deg_to_rad(-85.0), deg_to_rad(85.0))
 	rotate_y(yaw_kick)
+	recoil_kick_z = clampf(recoil_kick_z + 0.055, 0.0, 0.12)
+	recoil_kick_rot = clampf(recoil_kick_rot + 0.12, 0.0, 0.28)
+	crosshair_bloom = clampf(crosshair_bloom + 12.0, 0.0, 32.0)
+
 	if is_local:
 		_emit_stats()
 
@@ -361,20 +564,36 @@ func _spawn_tracer(from_pos: Vector3, to_pos: Vector3) -> void:
 		return
 	var tracer := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = Vector3(0.025, 0.025, dist)
+	mesh.size = Vector3(0.022, 0.022, dist)
 	tracer.mesh = mesh
 
 	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(1.0, 0.92, 0.55)
+	mat.albedo_color = Color(1.0, 0.94, 0.6)
 	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.85, 0.3)
-	mat.emission_energy_multiplier = 2.0
+	mat.emission = Color(1.0, 0.85, 0.35)
+	mat.emission_energy_multiplier = 2.4
 	tracer.material_override = mat
 
 	get_tree().current_scene.add_child(tracer)
 	tracer.global_position = from_pos.lerp(to_pos, 0.5)
 	tracer.look_at(to_pos, Vector3.UP)
-	get_tree().create_timer(0.06).timeout.connect(tracer.queue_free)
+	get_tree().create_timer(0.055).timeout.connect(tracer.queue_free)
+
+func _spawn_impact_spark(pos: Vector3, col: Color) -> void:
+	var spark := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.09
+	sm.height = 0.18
+	spark.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 3.2
+	spark.material_override = mat
+	get_tree().current_scene.add_child(spark)
+	spark.global_position = pos
+	get_tree().create_timer(0.09).timeout.connect(spark.queue_free)
 
 func apply_damage(amount: float, attacker_slot: int, was_headshot: bool) -> bool:
 	if not alive:
@@ -389,11 +608,18 @@ func apply_damage(amount: float, attacker_slot: int, was_headshot: bool) -> bool
 		remaining -= absorbed
 
 	var shield_broken := had_shield and shield <= 0.0
+	if shield_aura_mesh:
+		shield_aura_mesh.visible = shield > 1.0
 
 	if remaining > 0.0:
 		health = maxf(0.0, health - remaining)
 
 	if is_local:
+		if shield_broken:
+			SfxManager.play("shield_break", -5.0)
+		else:
+			SfxManager.play("damage_taken", -6.0)
+		took_damage.emit(amount, shield_broken)
 		_emit_stats()
 
 	if health <= 0.0:
@@ -414,7 +640,7 @@ func _process_bot_ai(delta: float) -> void:
 
 	bot_decision_timer -= delta
 	if bot_decision_timer <= 0.0:
-		bot_decision_timer = randf_range(0.8, 1.8)
+		bot_decision_timer = randf_range(0.55, 1.45) if bot_difficulty >= 1 else randf_range(1.1, 2.0)
 		bot_strafe_dir = -1.0 if randf() < 0.5 else 1.0
 
 	var to_target := bot_target.global_position - global_position
@@ -422,23 +648,32 @@ func _process_bot_ai(delta: float) -> void:
 	var dist := flat_dir.length()
 	if dist > 0.1:
 		var look_yaw := atan2(-flat_dir.x, -flat_dir.z)
-		rotation.y = lerp_angle(rotation.y, look_yaw, clampf(delta * 6.0, 0.0, 1.0))
+		var turn_spd := 4.5 + float(bot_difficulty) * 3.0
+		rotation.y = lerp_angle(rotation.y, look_yaw, clampf(delta * turn_spd, 0.0, 1.0))
 
 	var move_dir := Vector3.ZERO
-	if dist > 14.0:
+	if dist > 15.0:
 		move_dir = flat_dir.normalized()
-	elif dist < 6.0:
+	elif dist < 5.5:
 		move_dir = -flat_dir.normalized()
-	move_dir += transform.basis.x * bot_strafe_dir * 0.75
+	move_dir += transform.basis.x * bot_strafe_dir * (0.65 + float(bot_difficulty) * 0.2)
 	move_dir = move_dir.normalized()
 
-	velocity.x = move_toward(velocity.x, move_dir.x * WALK_SPEED * 0.8, 14.0 * delta)
-	velocity.z = move_toward(velocity.z, move_dir.z * WALK_SPEED * 0.8, 14.0 * delta)
+	var bot_speed := WALK_SPEED * (0.68 + float(bot_difficulty) * 0.16)
+	velocity.x = move_toward(velocity.x, move_dir.x * bot_speed, 16.0 * delta)
+	velocity.z = move_toward(velocity.z, move_dir.z * bot_speed, 16.0 * delta)
+
+	# Jump-peek on Medium/Sweaty
+	if bot_difficulty >= 1 and is_on_floor():
+		bot_jump_timer -= delta
+		if bot_jump_timer <= 0.0:
+			bot_jump_timer = randf_range(1.6, 3.4) if bot_difficulty == 2 else randf_range(3.0, 5.5)
+			velocity.y = JUMP_VELOCITY * 0.92
+
 	move_and_slide()
 
-	# Check line of sight to shoot at player
 	var eye := global_position + Vector3(0, 1.5, 0)
-	var target_chest := bot_target.global_position + Vector3(0, 1.2, 0)
+	var target_chest := bot_target.global_position + Vector3(0, 1.22, 0)
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(eye, target_chest)
 	query.exclude = [get_rid()]
@@ -448,15 +683,16 @@ func _process_bot_ai(delta: float) -> void:
 		bot_fire_delay -= delta
 		if bot_fire_delay <= 0.0 and fire_cooldown <= 0.0:
 			var rpm := float(weapon_def["rpm"])
-			fire_cooldown = maxf(60.0 / rpm, 0.35)
-			bot_fire_delay = randf_range(0.18, 0.45)
+			var min_cd := 0.45 - float(bot_difficulty) * 0.12
+			fire_cooldown = maxf(60.0 / rpm, min_cd)
+			bot_fire_delay = randf_range(0.08, 0.25) if bot_difficulty == 2 else randf_range(0.22, 0.48)
 			_bot_fire_at(eye, target_chest)
 	else:
-		bot_fire_delay = 0.25
+		bot_fire_delay = 0.22
 
 func _bot_fire_at(eye: Vector3, target_pos: Vector3) -> void:
-	# Slight fair spread so the practice bot challenges the player without aimbotting.
-	var spread := Vector3(randf_range(-0.45, 0.45), randf_range(-0.35, 0.35), randf_range(-0.45, 0.45))
+	var spread_mag := 0.65 - float(bot_difficulty) * 0.22 # 0.65 Easy, 0.43 Med, 0.21 Sweaty
+	var spread := Vector3(randf_range(-spread_mag, spread_mag), randf_range(-spread_mag * 0.7, spread_mag * 0.7), randf_range(-spread_mag, spread_mag))
 	var aim_point := target_pos + spread
 	var space := get_world_3d().direct_space_state
 	var query := PhysicsRayQueryParameters3D.create(eye, eye + (aim_point - eye).normalized() * 90.0)
@@ -466,10 +702,15 @@ func _bot_fire_at(eye: Vector3, target_pos: Vector3) -> void:
 	if not hit.is_empty():
 		end_pos = hit["position"]
 		if hit["collider"] == bot_target:
-			var is_hs := (end_pos.y - bot_target.global_position.y) >= 1.38
-			var dmg := float(weapon_def["head_damage"] if is_hs else weapon_def["body_damage"]) * 0.7
+			var is_hs := (end_pos.y - bot_target.global_position.y) >= 1.36
+			var dmg_scale := 0.55 + float(bot_difficulty) * 0.20
+			var dmg := float(weapon_def["head_damage"] if is_hs else weapon_def["body_damage"]) * dmg_scale
 			bot_target.apply_damage(dmg, slot, is_hs)
 	_spawn_tracer(eye, end_pos)
+
+func _compute_crosshair_spread() -> float:
+	var speed_spread := Vector2(velocity.x, velocity.z).length() * 1.15
+	return (3.0 if is_ads else (8.0 + speed_spread)) + crosshair_bloom
 
 func _emit_stats() -> void:
 	if not is_local:
@@ -477,4 +718,7 @@ func _emit_stats() -> void:
 	var w_name := str(weapon_def.get("name", weapon_id))
 	var max_mag := int(weapon_def.get("mag_size", 30))
 	var scoped_ads := is_ads and bool(weapon_def.get("is_scoped", false))
-	stats_changed.emit(shield, health, ammo, max_mag, is_reloading, w_name, scoped_ads)
+	var total_spread := _compute_crosshair_spread()
+	last_emitted_spread = total_spread
+	last_emitted_scoped = scoped_ads
+	stats_changed.emit(shield, health, ammo, max_mag, is_reloading, w_name, scoped_ads, total_spread)
