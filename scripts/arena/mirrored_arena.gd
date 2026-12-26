@@ -407,7 +407,7 @@ func get_spawn_transform(slot: int) -> Transform3D:
 		return Transform3D(Basis.IDENTITY, Vector3(0, 1.1, 0))
 	return spawn_points[slot % spawn_points.size()]["transform"]
 
-func get_best_spawn(team_tag: String, enemy_positions: Array[Vector3], world_space: PhysicsDirectSpaceState3D = null) -> Transform3D:
+func get_best_spawn(team_tag: String, enemy_positions: Array = [], world_space: PhysicsDirectSpaceState3D = null) -> Transform3D:
 	var candidates: Array[Dictionary] = []
 	for sp in spawn_points:
 		if team_tag == "ffa" or sp["tag"] == team_tag:

@@ -85,6 +85,7 @@ var current_room_code: String = ""
 var lobby_header_title: Label
 var lobby_code_badge: Label
 var lobby_copy_btn: Button
+var lobby_host_online_btn: Button
 var lobby_player_count_lbl: Label
 var lobby_members_box: VBoxContainer
 var lobby_swap_team_btn: Button
@@ -651,7 +652,7 @@ func _build_main_view(parent: VBoxContainer) -> void:
 	btn_quick.pressed.connect(_on_quick_match_pressed)
 	main_view.add_child(btn_quick)
 
-	var btn_create := _make_btn("CREATE ONLINE ROOM")
+	var btn_create := _make_btn("CUSTOM GAME (ONLINE / INVITE)")
 	btn_create.pressed.connect(_on_create_room_pressed)
 	main_view.add_child(btn_create)
 
@@ -874,6 +875,11 @@ func _build_custom_lobby_panel(root: Control) -> void:
 	)
 	hdr.add_child(lobby_copy_btn)
 
+	lobby_host_online_btn = _make_btn("HOST ONLINE / INVITE", true)
+	lobby_host_online_btn.custom_minimum_size = Vector2(184, 34)
+	lobby_host_online_btn.pressed.connect(_on_create_room_pressed)
+	hdr.add_child(lobby_host_online_btn)
+
 	# Main 2-column body
 	var body := HBoxContainer.new()
 	body.add_theme_constant_override("separation", 18)
@@ -952,26 +958,28 @@ func _build_custom_lobby_panel(root: Control) -> void:
 	)
 	r_map.add_child(lobby_map_opt)
 
-	# Bot fill slider (offline custom game)
-	var r_bots := _make_setting_row(right_col, "Bot Players", "AI opponents & teammates for local playtesting")
+	# Bot fill slider (available in both Local and Online Custom Games)
+	var r_bots := _make_setting_row(right_col, "Bot Backfill", "AI players added alongside humans (0-11)")
 	lobby_bots_row = r_bots.get_parent()
 	lobby_bots_slider = HSlider.new()
-	lobby_bots_slider.min_value = 1
+	lobby_bots_slider.min_value = 0
 	lobby_bots_slider.max_value = 11
 	lobby_bots_slider.step = 1
-	lobby_bots_slider.value = 3
+	lobby_bots_slider.value = 0
 	lobby_bots_slider.custom_minimum_size = Vector2(150, 24)
 	r_bots.add_child(lobby_bots_slider)
 	lobby_bots_val = Label.new()
-	lobby_bots_val.text = "3"
+	lobby_bots_val.text = "0"
 	lobby_bots_val.custom_minimum_size = Vector2(30, 0)
 	r_bots.add_child(lobby_bots_val)
 	lobby_bots_slider.value_changed.connect(func(v: float):
 		if lobby_syncing_ui: return
 		lobby_config.bot_fill_count = int(v)
+		if not is_lobby_online:
+			lobby_config.bot_fill_count = maxi(1, lobby_config.bot_fill_count)
 		lobby_config.max_players = maxi(lobby_config.max_players, lobby_config.bot_fill_count + 1)
-		lobby_bots_val.text = str(int(v))
-		_refresh_lobby_ui()
+		lobby_bots_val.text = str(lobby_config.bot_fill_count)
+		_push_lobby_config()
 	)
 
 	# Max players slider (online room)
@@ -1267,10 +1275,11 @@ func _refresh_lobby_ui() -> void:
 	lobby_syncing_ui = true
 	var can_edit := (not is_lobby_online) or NetworkManager.is_room_host()
 
-	lobby_header_title.text = "ONLINE ROOM LOBBY" if is_lobby_online else "LOCAL CUSTOM GAME"
+	lobby_header_title.text = "ONLINE CUSTOM ROOM" if is_lobby_online else "LOCAL CUSTOM GAME"
 	lobby_copy_btn.visible = is_lobby_online and not current_room_code.is_empty()
-	lobby_code_badge.text = ("CODE: %s" % current_room_code) if is_lobby_online else "OFFLINE + BOTS"
-	lobby_bots_row.visible = not is_lobby_online
+	lobby_host_online_btn.visible = not is_lobby_online
+	lobby_code_badge.text = ("CODE: %s" % current_room_code) if is_lobby_online else "OFFLINE"
+	lobby_bots_row.visible = true
 	lobby_maxp_row.visible = is_lobby_online
 
 	for pid in lobby_preset_buttons.keys():
@@ -1280,8 +1289,11 @@ func _refresh_lobby_ui() -> void:
 
 	lobby_map_opt.selected = 1 if lobby_config.map_id == "yard" else 0
 	lobby_map_opt.disabled = not can_edit
-	lobby_bots_slider.value = maxi(1, lobby_config.bot_fill_count)
-	lobby_bots_val.text = str(maxi(1, lobby_config.bot_fill_count))
+	var shown_bots: int = lobby_config.bot_fill_count if is_lobby_online else maxi(1, lobby_config.bot_fill_count)
+	lobby_bots_slider.min_value = 0 if is_lobby_online else 1
+	lobby_bots_slider.value = shown_bots
+	lobby_bots_slider.editable = can_edit
+	lobby_bots_val.text = str(shown_bots)
 	lobby_maxp_slider.value = lobby_config.max_players
 	lobby_maxp_slider.editable = can_edit
 	lobby_maxp_val.text = str(lobby_config.max_players)
@@ -1328,17 +1340,35 @@ func _refresh_lobby_ui() -> void:
 	if is_lobby_online:
 		var members: Array = NetworkManager.current_room.get("members", [])
 		var host_id: int = int(NetworkManager.current_room.get("host_peer_id", -1))
-		lobby_player_count_lbl.text = "%d / %d" % [members.size(), lobby_config.max_players]
+		var bot_slots := clampi(lobby_config.bot_fill_count, 0, maxi(0, lobby_config.max_players - members.size()))
+		var total_online := members.size() + bot_slots
+		lobby_player_count_lbl.text = "%d / %d" % [total_online, lobby_config.max_players]
+		var count_a := 0
+		var count_b := 0
 		for m in members:
 			var is_host := int(m["peer_id"]) == host_id
 			var team_idx := int(m["team"])
+			if team_idx == 0: count_a += 1
+			else: count_b += 1
 			var badge := "FFA" if lobby_config.team_mode == "ffa" else ("BLUE" if team_idx == 0 else "ORANGE")
 			var col := Color.WHITE if lobby_config.team_mode == "ffa" else (COL_TEAM_A if team_idx == 0 else COL_TEAM_B)
 			var crown := "[HOST] " if is_host else ""
 			lobby_members_box.add_child(_make_roster_card(crown + str(m["name"]), badge, col))
-		lobby_start_btn.disabled = (not can_edit) or members.size() < 2
+		for i in range(bot_slots):
+			var bteam := 0
+			if lobby_config.team_mode == "2_team":
+				if count_a <= count_b:
+					bteam = 0
+					count_a += 1
+				else:
+					bteam = 1
+					count_b += 1
+			var bbadge := "FFA" if lobby_config.team_mode == "ffa" else ("BLUE" if bteam == 0 else "ORANGE")
+			var bcol := COL_TEXT_MUTED if lobby_config.team_mode == "ffa" else (COL_TEAM_A if bteam == 0 else COL_TEAM_B)
+			lobby_members_box.add_child(_make_roster_card("Bot %d (AI)" % (i + 1), bbadge, bcol))
+		lobby_start_btn.disabled = (not can_edit) or total_online < 2
 		lobby_start_btn.text = "START MATCH" if can_edit else "WAITING FOR HOST..."
-		DiscordRPC.set_private_lobby(current_room_code, lobby_config.preset_name, members.size(), lobby_config.max_players)
+		DiscordRPC.set_private_lobby(current_room_code, lobby_config.preset_name, total_online, lobby_config.max_players)
 	else:
 		var total_p := 1 + maxi(1, lobby_config.bot_fill_count)
 		lobby_player_count_lbl.text = "%d Players (1 + %d Bots)" % [total_p, total_p - 1]
@@ -1718,7 +1748,7 @@ func _on_room_match_started(room_data: Dictionary) -> void:
 func _on_room_peer_left(_peer_id: int, room_data: Dictionary) -> void:
 	if not match_active and is_lobby_online:
 		_on_room_updated(room_data)
-	elif match_active and room_data.get("members", []).size() < 2:
+	elif match_active and (room_data.get("members", []).size() + match_manager.config.bot_fill_count) < 2:
 		_leave_match_to_menu()
 		status_label.text = "Other players left the match."
 

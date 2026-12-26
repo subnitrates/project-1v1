@@ -26,9 +26,9 @@ Competitive Arena FPS and Custom Game sandbox combining **COD x Valorant x CSGO 
   - Authoritative **Headless Dedicated Server** over **WebSocket TCP (`7777/tcp`, `wss://1v1.hagenow.dev`)** with Quick Match queue and 2-12 player Private Rooms using 4-letter invite codes.
 
 ## Running Locally
-Open `project.godot` in Godot 4 (4.4+ / 4.7.1) and press `F5`, or run from terminal:
+Open `project.godot` in Godot 4.8 and press `F5`, or run from terminal:
 ```powershell
-& "C:\Users\Chris\Desktop\Godot_v4.7.1-stable_win64.exe" --path "C:\Users\Chris\source\repos\project-1v1"
+& "D:\SteamLibrary\steamapps\common\Godot Engine\godot.windows.opt.tools.64.exe" --path "C:\Users\Chris\source\repos\project-1v1"
 ```
 
 ## Deploying Dedicated Server to Coolify

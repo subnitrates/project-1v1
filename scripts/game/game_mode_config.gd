@@ -116,13 +116,13 @@ static func from_dict(d: Dictionary):
 	for w in aw:
 		c.allowed_weapons.append(str(w))
 	if c.allowed_weapons.is_empty():
-		c.allowed_weapons = ["assault_rifle", "battle_rifle", "sniper", "hand_cannon", "smg"]
+		c.allowed_weapons.assign(["assault_rifle", "battle_rifle", "sniper", "hand_cannon", "smg"])
 	var ggo: Array = d.get("gun_game_order", c.gun_game_order)
 	c.gun_game_order.clear()
 	for w in ggo:
 		c.gun_game_order.append(str(w))
 	if c.gun_game_order.is_empty():
-		c.gun_game_order = ["assault_rifle", "battle_rifle", "smg", "hand_cannon", "sniper"]
+		c.gun_game_order.assign(["assault_rifle", "battle_rifle", "smg", "hand_cannon", "sniper"])
 	c.infinite_ammo = bool(d.get("infinite_ammo", c.infinite_ammo))
 
 	c.move_speed_mult = clampf(float(d.get("move_speed_mult", c.move_speed_mult)), 0.5, 2.0)
@@ -197,7 +197,7 @@ static func gun_game():
 	c.respawn_delay_s = 2.0
 	c.ot_enabled = false
 	c.weapon_mode = "gun_game_ladder"
-	c.gun_game_order = ["assault_rifle", "battle_rifle", "smg", "hand_cannon", "sniper"]
+	c.gun_game_order.assign(["assault_rifle", "battle_rifle", "smg", "hand_cannon", "sniper"])
 	return c
 
 static func sniper_instagib():

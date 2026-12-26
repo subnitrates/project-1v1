@@ -99,6 +99,30 @@ func start_online_room_match(p_arena: Node3D, room_data: Dictionary, sensitivity
 		var p = _spawn_player_node(pid, mslot, mteam, mname, is_loc, false, 1, not is_loc, sensitivity, fov)
 		players_by_id[pid] = p
 
+	# Spawn host-simulated bot backfill in online custom rooms if configured
+	var bot_slots := clampi(config.bot_fill_count, 0, maxi(0, config.max_players - members.size()))
+	var host_simulates := NetworkManager.is_room_host()
+	var count_a := 0
+	var count_b := 0
+	for m in members:
+		if int(m.get("team", 0)) == 0: count_a += 1
+		else: count_b += 1
+
+	for i in range(bot_slots):
+		var bid := 100 + i
+		var bslot := members.size() + i
+		var bteam := bslot
+		if config.team_mode == "2_team":
+			if count_a <= count_b:
+				bteam = 0
+				count_a += 1
+			else:
+				bteam = 1
+				count_b += 1
+		var bname := "Bot %d" % (i + 1)
+		var bot = _spawn_player_node(bid, bslot, bteam, bname, false, host_simulates, 1, not host_simulates, sensitivity, fov)
+		players_by_id[bid] = bot
+
 	_begin_match()
 
 func _reset_match_containers() -> void:
@@ -215,7 +239,8 @@ func _start_next_round() -> void:
 		var xf: Transform3D
 		if players_by_id.size() <= 2 and config.team_mode == "2_team":
 			var tag := "team_a" if p.team == 0 else "team_b"
-			xf = arena.get_best_spawn(tag, [], null)
+			var empty_enemies: Array[Vector3] = []
+			xf = arena.get_best_spawn(tag, empty_enemies, null)
 			for sp in arena.spawn_points:
 				if sp["tag"] == tag:
 					xf = sp["transform"]
@@ -360,6 +385,8 @@ func _process_respawn_loop(delta: float) -> void:
 				current_banner = ""
 				if NetworkManager.is_online_match:
 					NetworkManager.send_respawn(xf.origin, p.rotation.y, w_id)
+			elif p.is_bot and NetworkManager.is_online_match and NetworkManager.is_room_host():
+				NetworkManager.send_actor_respawn(pid, xf.origin, p.rotation.y, w_id)
 
 	# Process King of the Hill
 	if config.koth_enabled and arena:
@@ -459,8 +486,10 @@ func _process_koth(delta: float) -> void:
 func _on_player_died(victim_id: int, killer_id: int, was_headshot: bool, weapon_id: String) -> void:
 	if phase != Phase.ACTIVE and phase != Phase.OVERTIME:
 		return
-	if NetworkManager.is_online_match and victim_id == local_player_id:
-		NetworkManager.send_eliminated(victim_id, killer_id, was_headshot, weapon_id)
+	var victim = players_by_id.get(victim_id, null)
+	if NetworkManager.is_online_match:
+		if victim_id == local_player_id or (victim and victim.is_bot and NetworkManager.is_room_host()):
+			NetworkManager.send_eliminated(victim_id, killer_id, was_headshot, weapon_id)
 	_process_elimination(victim_id, killer_id, was_headshot, weapon_id)
 
 func _process_elimination(victim_id: int, killer_id: int, was_headshot: bool, weapon_id: String) -> void:
@@ -639,12 +668,12 @@ func _on_remote_shot(peer_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id
 	if rem and rem.is_remote_networked:
 		rem.play_remote_shot(from_pos, to_pos, weapon_id)
 
-func _on_remote_hit(attacker_peer_id: int, damage: float, was_headshot: bool) -> void:
-	var loc = get_local_player()
-	if loc and loc.alive:
-		var rem = players_by_id.get(attacker_peer_id, null)
-		var w_id: String = rem.weapon_id if rem else current_weapon_id
-		loc.apply_damage(damage, attacker_peer_id, was_headshot, w_id)
+func _on_remote_hit(attacker_peer_id: int, target_id: int, damage: float, was_headshot: bool) -> void:
+	var target = players_by_id.get(target_id, null)
+	if target and target.alive and (target.is_local or (target.is_bot and NetworkManager.is_room_host())):
+		var atk = players_by_id.get(attacker_peer_id, null)
+		var w_id: String = atk.weapon_id if atk else current_weapon_id
+		target.apply_damage(damage, attacker_peer_id, was_headshot, w_id)
 
 func _on_remote_eliminated(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String) -> void:
 	if phase != Phase.ACTIVE and phase != Phase.OVERTIME:

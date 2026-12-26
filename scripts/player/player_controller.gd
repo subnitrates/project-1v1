@@ -505,6 +505,16 @@ func _physics_process(delta: float) -> void:
 					NetworkManager.send_player_state(global_position, rotation.y, head.rotation.x, sliding_now)
 	elif is_bot:
 		_process_bot_ai(delta)
+		if NetworkManager.is_online_match and NetworkManager.is_room_host():
+			net_send_accum += delta
+			if net_send_accum >= 0.05:
+				net_send_accum = 0.0
+				var moved := global_position.distance_squared_to(last_sent_pos) > 0.0004
+				var turned := absf(rotation.y - last_sent_yaw) > 0.02
+				if moved or turned:
+					last_sent_pos = global_position
+					last_sent_yaw = rotation.y
+					NetworkManager.send_actor_state(player_id, global_position, rotation.y, 0.0, false)
 	elif is_remote_networked:
 		global_position = global_position.lerp(remote_target_pos, clampf(delta * 18.0, 0.0, 1.0))
 		rotation.y = lerp_angle(rotation.y, remote_target_yaw, clampf(delta * 18.0, 0.0, 1.0))
@@ -935,7 +945,11 @@ func _bot_fire_at(eye: Vector3, target_pos: Vector3, target: PlayerController) -
 			var dmg_scale := (0.55 + float(bot_difficulty) * 0.20) * damage_mult_val * (headshot_mult_val if is_hs else 1.0)
 			var dmg := float(weapon_def["head_damage"] if is_hs else weapon_def["body_damage"]) * dmg_scale
 			target.apply_damage(dmg, player_id, is_hs, weapon_id)
+			if NetworkManager.is_online_match and NetworkManager.is_room_host() and target.is_remote_networked:
+				NetworkManager.send_actor_hit(player_id, target.player_id, dmg, is_hs)
 	_spawn_tracer(eye, end_pos)
+	if NetworkManager.is_online_match and NetworkManager.is_room_host():
+		NetworkManager.send_actor_shot(player_id, eye, end_pos, weapon_id)
 
 func _compute_crosshair_spread() -> float:
 	var speed_spread := Vector2(velocity.x, velocity.z).length() * 1.15

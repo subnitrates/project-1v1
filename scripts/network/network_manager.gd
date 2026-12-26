@@ -15,7 +15,7 @@ signal connection_failed(reason: String)
 # Real-time N-player match relay signals
 signal remote_state_received(peer_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool)
 signal remote_shot_received(peer_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id: String)
-signal remote_hit_received(attacker_peer_id: int, damage: float, was_headshot: bool)
+signal remote_hit_received(attacker_peer_id: int, target_id: int, damage: float, was_headshot: bool)
 signal remote_eliminated_received(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String)
 signal remote_respawn_received(peer_id: int, pos: Vector3, yaw: float, weapon_id: String)
 
@@ -147,13 +147,25 @@ func send_player_state(pos: Vector3, rot_y: float, head_x: float, sliding: bool)
 	if is_online_match and multiplayer.multiplayer_peer != null:
 		rpc_id(1, "_server_relay_state", pos, rot_y, head_x, sliding)
 
+func send_actor_state(actor_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_actor_state", actor_id, pos, rot_y, head_x, sliding)
+
 func send_shot(from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
 		rpc_id(1, "_server_relay_shot", from_pos, to_pos, weapon_id)
 
+func send_actor_shot(actor_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_actor_shot", actor_id, from_pos, to_pos, weapon_id)
+
 func send_hit(target_peer_id: int, damage: float, was_headshot: bool) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
 		rpc_id(1, "_server_relay_hit", target_peer_id, damage, was_headshot)
+
+func send_actor_hit(attacker_id: int, target_id: int, damage: float, was_headshot: bool) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_actor_hit", attacker_id, target_id, damage, was_headshot)
 
 func send_eliminated(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
@@ -162,6 +174,10 @@ func send_eliminated(victim_peer_id: int, killer_peer_id: int, was_headshot: boo
 func send_respawn(pos: Vector3, yaw: float, weapon_id: String) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
 		rpc_id(1, "_server_relay_respawn", pos, yaw, weapon_id)
+
+func send_actor_respawn(actor_id: int, pos: Vector3, yaw: float, weapon_id: String) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_actor_respawn", actor_id, pos, yaw, weapon_id)
 
 # --- Server Peer Lifecycle ---
 
@@ -417,6 +433,14 @@ func _server_relay_state(pos: Vector3, rot_y: float, head_x: float, sliding: boo
 	for pid in _get_room_peers_except(sender):
 		rpc_id(pid, "_client_remote_state", sender, pos, rot_y, head_x, sliding)
 
+@rpc("any_peer", "unreliable_ordered")
+func _server_relay_actor_state(actor_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _get_room_peers_except(sender):
+		rpc_id(pid, "_client_remote_state", actor_id, pos, rot_y, head_x, sliding)
+
 @rpc("any_peer", "reliable")
 func _server_relay_shot(from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
 	if not multiplayer.is_server():
@@ -426,12 +450,37 @@ func _server_relay_shot(from_pos: Vector3, to_pos: Vector3, weapon_id: String) -
 		rpc_id(pid, "_client_remote_shot", sender, from_pos, to_pos, weapon_id)
 
 @rpc("any_peer", "reliable")
+func _server_relay_actor_shot(actor_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _get_room_peers_except(sender):
+		rpc_id(pid, "_client_remote_shot", actor_id, from_pos, to_pos, weapon_id)
+
+@rpc("any_peer", "reliable")
 func _server_relay_hit(target_peer_id: int, damage: float, was_headshot: bool) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if target_peer_id in _get_room_peers_except(sender):
-		rpc_id(target_peer_id, "_client_remote_hit", sender, damage, was_headshot)
+	var others := _get_room_peers_except(sender)
+	if target_peer_id in others:
+		rpc_id(target_peer_id, "_client_remote_hit", sender, target_peer_id, damage, was_headshot)
+	else:
+		# Target is a host-simulated bot (id >= 100): relay to room host
+		if peer_to_room.has(sender):
+			var room: Dictionary = rooms.get(peer_to_room[sender], {})
+			if not room.is_empty():
+				var host_id: int = int(room["host_peer_id"])
+				if host_id != sender:
+					rpc_id(host_id, "_client_remote_hit", sender, target_peer_id, damage, was_headshot)
+
+@rpc("any_peer", "reliable")
+func _server_relay_actor_hit(attacker_id: int, target_id: int, damage: float, was_headshot: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if target_id in _get_room_peers_except(sender):
+		rpc_id(target_id, "_client_remote_hit", attacker_id, target_id, damage, was_headshot)
 
 @rpc("any_peer", "reliable")
 func _server_relay_eliminated(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String) -> void:
@@ -448,6 +497,14 @@ func _server_relay_respawn(pos: Vector3, yaw: float, weapon_id: String) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	for pid in _get_room_peers_except(sender):
 		rpc_id(pid, "_client_remote_respawn", sender, pos, yaw, weapon_id)
+
+@rpc("any_peer", "reliable")
+func _server_relay_actor_respawn(actor_id: int, pos: Vector3, yaw: float, weapon_id: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _get_room_peers_except(sender):
+		rpc_id(pid, "_client_remote_respawn", actor_id, pos, yaw, weapon_id)
 
 # --- Client RPC Receivers ---
 
@@ -479,8 +536,8 @@ func _client_remote_shot(peer_id: int, from_pos: Vector3, to_pos: Vector3, weapo
 	remote_shot_received.emit(peer_id, from_pos, to_pos, weapon_id)
 
 @rpc("authority", "reliable")
-func _client_remote_hit(attacker_peer_id: int, damage: float, was_headshot: bool) -> void:
-	remote_hit_received.emit(attacker_peer_id, damage, was_headshot)
+func _client_remote_hit(attacker_peer_id: int, target_id: int, damage: float, was_headshot: bool) -> void:
+	remote_hit_received.emit(attacker_peer_id, target_id, damage, was_headshot)
 
 @rpc("authority", "reliable")
 func _client_remote_eliminated(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String) -> void:
