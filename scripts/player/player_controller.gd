@@ -13,6 +13,7 @@ signal took_damage(amount: float, shield_broken: bool)
 signal stats_changed(shield: float, health: float, ammo: int, max_ammo: int, reloading: bool, weapon_name: String, is_scoped_ads: bool, crosshair_spread: float)
 
 const WALK_SPEED: float = 7.4
+const CROUCH_SPEED: float = 4.2
 const SPRINT_SPEED: float = 9.8
 const SLIDE_SPEED: float = 14.0
 const SLIDE_DURATION: float = 0.65
@@ -25,6 +26,7 @@ const SHIELD_REGEN_DELAY: float = 4.0
 const SHIELD_REGEN_RATE: float = 36.0
 
 const STAND_CAM_Y: float = 1.56
+const CROUCH_CAM_Y: float = 1.02
 const SLIDE_CAM_Y: float = 0.88
 
 var slot: int = 0
@@ -51,6 +53,7 @@ var was_recharging: bool = false
 # Movement & feel state
 var slide_timer: float = 0.0
 var slide_dir: Vector3 = Vector3.ZERO
+var is_crouching: bool = false
 var is_ads: bool = false
 var bob_time: float = 0.0
 var step_timer: float = 0.0
@@ -495,16 +498,20 @@ func _process_local_movement(delta: float) -> void:
 	if Input.is_action_just_pressed("crouch_slide") and is_on_floor() and sprinting and slide_timer <= 0.0:
 		slide_timer = SLIDE_DURATION
 		slide_dir = wish_dir if wish_dir.length() > 0.1 else -transform.basis.z
+		is_crouching = false
 		SfxManager.play("slide", -7.0)
 
 	if slide_timer > 0.0:
 		slide_timer -= delta
+		is_crouching = false
 		var t := slide_timer / SLIDE_DURATION
 		var cur_slide_spd := lerpf(WALK_SPEED * 0.85, SLIDE_SPEED * move_mult, t)
 		velocity.x = slide_dir.x * cur_slide_spd
 		velocity.z = slide_dir.z * cur_slide_spd
 	else:
-		var target_speed := (SPRINT_SPEED if sprinting else WALK_SPEED) * move_mult
+		is_crouching = Input.is_action_pressed("crouch_slide") and is_on_floor()
+		var base_spd := CROUCH_SPEED if is_crouching else (SPRINT_SPEED if sprinting else WALK_SPEED)
+		var target_speed := base_spd * move_mult
 		if is_ads:
 			target_speed *= 0.72
 		var accel := 18.0 if is_on_floor() else 6.5
@@ -518,13 +525,14 @@ func _process_local_movement(delta: float) -> void:
 	if Input.is_action_just_pressed("jump") and is_on_floor():
 		velocity.y = JUMP_VELOCITY
 		slide_timer = 0.0
+		is_crouching = false
 		SfxManager.play("jump", -11.0)
 
 	move_and_slide()
 
-	# Footstep cadence
+	# Footstep cadence (silent while crouching!)
 	var flat_speed := Vector2(velocity.x, velocity.z).length()
-	if is_on_floor() and flat_speed > 2.2 and slide_timer <= 0.0:
+	if is_on_floor() and flat_speed > 2.2 and slide_timer <= 0.0 and not is_crouching:
 		bob_time += delta * flat_speed * 1.45
 		step_timer -= delta
 		if step_timer <= 0.0:
@@ -559,7 +567,7 @@ func _process_local_combat(_delta: float) -> void:
 			burst_timer = float(weapon_def["burst_delay"])
 
 func _update_camera_and_viewmodel(delta: float) -> void:
-	var target_cam_y := SLIDE_CAM_Y if slide_timer > 0.0 else STAND_CAM_Y
+	var target_cam_y := SLIDE_CAM_Y if slide_timer > 0.0 else (CROUCH_CAM_Y if is_crouching else STAND_CAM_Y)
 	head.position.y = lerpf(head.position.y, target_cam_y, clampf(delta * 15.0, 0.0, 1.0))
 
 	# Slide camera roll for crisp COD/Apex feel
@@ -795,6 +803,11 @@ func _process_bot_ai(delta: float) -> void:
 		bot_fire_delay = 0.22
 
 func _bot_fire_at(eye: Vector3, target_pos: Vector3) -> void:
+	# Play distance-attenuated bot gunshot SFX
+	var dist_to_player := eye.distance_to(target_pos)
+	var vol_db := clampf(-5.0 - dist_to_player * 0.45, -24.0, -5.0)
+	SfxManager.play("shoot_" + weapon_id, vol_db, randf_range(0.92, 1.04))
+
 	var spread_mag := 0.65 - float(bot_difficulty) * 0.22 # 0.65 Easy, 0.43 Med, 0.21 Sweaty
 	var spread := Vector3(randf_range(-spread_mag, spread_mag), randf_range(-spread_mag * 0.7, spread_mag * 0.7), randf_range(-spread_mag, spread_mag))
 	var aim_point := target_pos + spread

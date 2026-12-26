@@ -6,7 +6,7 @@ extends Node
 # Fails completely silently when Discord is closed or unconfigured.
 
 const CONFIG_PATH: String = "user://discord_config.cfg"
-const DEFAULT_APP_ID: String = "" # Paste your Discord Application ID here or set in Settings
+const DEFAULT_APP_ID: String = "1586498077546782825" # Paste your Discord Application ID here or set in Settings
 
 var app_id: String = DEFAULT_APP_ID
 var pipe: FileAccess = null

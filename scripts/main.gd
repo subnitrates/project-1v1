@@ -55,6 +55,7 @@ var left_panel: PanelContainer
 var settings_panel: PanelContainer
 
 var main_view: VBoxContainer
+var pause_view: VBoxContainer
 var online_view: VBoxContainer
 var lobby_view: VBoxContainer
 var direct_view: VBoxContainer
@@ -370,9 +371,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 			menu_layer.visible = true
-			_show_left_view(main_view)
-			if resume_btn:
-				resume_btn.visible = true
+			_show_left_view(pause_view)
 		else:
 			_resume_match()
 
@@ -381,6 +380,7 @@ func _show_left_view(target: VBoxContainer) -> void:
 	settings_panel.visible = false
 	left_panel.visible = true
 	main_view.visible = (target == main_view)
+	pause_view.visible = (target == pause_view)
 	online_view.visible = (target == online_view)
 	lobby_view.visible = (target == lobby_view)
 	direct_view.visible = (target == direct_view)
@@ -529,6 +529,7 @@ func _build_menu_ui() -> void:
 	margin.add_child(left_container)
 
 	_build_main_view(left_container)
+	_build_pause_view(left_container)
 	_build_online_view(left_container)
 	_build_lobby_view(left_container)
 	_build_direct_connect_view(left_container)
@@ -587,6 +588,51 @@ func _build_main_view(parent: VBoxContainer) -> void:
 	status_label.add_theme_font_size_override("font_size", 13)
 	status_label.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	main_view.add_child(status_label)
+
+func _build_pause_view(parent: VBoxContainer) -> void:
+	pause_view = VBoxContainer.new()
+	pause_view.add_theme_constant_override("separation", 10)
+	parent.add_child(pause_view)
+
+	var title := Label.new()
+	title.text = "PAUSED"
+	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_color_override("font_color", Color.WHITE)
+	pause_view.add_child(title)
+
+	var sp := Control.new()
+	sp.custom_minimum_size = Vector2(0, 12)
+	pause_view.add_child(sp)
+
+	var btn_res := _make_btn("RESUME", true)
+	btn_res.pressed.connect(_resume_match)
+	pause_view.add_child(btn_res)
+
+	var btn_set := _make_btn("SETTINGS")
+	btn_set.pressed.connect(_open_settings)
+	pause_view.add_child(btn_set)
+
+	var btn_leave := _make_btn("LEAVE MATCH")
+	btn_leave.pressed.connect(_leave_match_to_menu)
+	pause_view.add_child(btn_leave)
+
+	var btn_quit := _make_btn("QUIT TO DESKTOP")
+	btn_quit.pressed.connect(func(): get_tree().quit())
+	pause_view.add_child(btn_quit)
+
+func _leave_match_to_menu() -> void:
+	match_manager.stop_match()
+	NetworkManager.disconnect_network()
+	match_active = false
+	if menu_camera:
+		menu_camera.current = true
+	hud.visible = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	menu_layer.visible = true
+	status_label.text = ""
+	online_status_label.text = ""
+	_show_left_view(main_view)
+	DiscordRPC.set_in_menu()
 
 func _build_online_view(parent: VBoxContainer) -> void:
 	online_view = VBoxContainer.new()
@@ -671,6 +717,9 @@ func _build_lobby_view(parent: VBoxContainer) -> void:
 	var btn_cancel := _make_btn("CANCEL", false, true)
 	btn_cancel.pressed.connect(func():
 		NetworkManager.disconnect_network()
+		current_room_code = ""
+		status_label.text = ""
+		online_status_label.text = ""
 		DiscordRPC.set_in_menu()
 		_show_left_view(online_view)
 	)
@@ -987,6 +1036,8 @@ func _on_room_code_created(code: String) -> void:
 	DiscordRPC.set_private_lobby(code)
 
 func _on_network_status(msg: String) -> void:
+	if not NetworkManager.is_online_match:
+		return
 	if status_label:
 		status_label.text = msg
 	if online_status_label:
