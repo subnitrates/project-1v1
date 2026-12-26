@@ -21,6 +21,8 @@ var arena_length: float = 46.0
 var arena_width: float = 32.0
 
 var geometry_root: Node3D
+var trusses_root: Node3D
+var is_menu_camera_mode: bool = true
 var spawn_points: Array[Dictionary] = [] # { "transform": Transform3D, "tag": "team_a"|"team_b"|"ffa" }
 var hill_positions: Array[Vector3] = []
 var active_zone_pos: Vector3 = Vector3(0, 2.45, 0)
@@ -53,6 +55,9 @@ func load_map(map_id: String) -> void:
 	if geometry_root:
 		for c in geometry_root.get_children():
 			c.queue_free()
+	trusses_root = Node3D.new()
+	trusses_root.visible = not is_menu_camera_mode
+	geometry_root.add_child(trusses_root)
 	spawn_points.clear()
 	hill_positions.clear()
 
@@ -193,9 +198,11 @@ func _build_lighting() -> void:
 	e.ambient_light_energy = 0.92
 	e.tonemap_mode = Environment.TONE_MAPPER_ACES
 	e.fog_enabled = true
-	e.fog_light_color = Color(0.55, 0.64, 0.74)
-	e.fog_density = 0.0045
-	e.fog_sky_affect = 0.2
+	e.fog_mode = Environment.FOG_MODE_DEPTH
+	e.fog_light_color = Color(0.58, 0.68, 0.78)
+	e.fog_depth_begin = 28.0
+	e.fog_depth_end = 96.0
+	e.fog_sky_affect = 0.45
 	env.environment = e
 	add_child(env)
 
@@ -203,7 +210,12 @@ func set_shadows_enabled(enabled: bool) -> void:
 	if sun_light:
 		sun_light.shadow_enabled = enabled
 
-func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, with_collision: bool = true) -> Node3D:
+func set_menu_mode(is_menu: bool) -> void:
+	is_menu_camera_mode = is_menu
+	if trusses_root:
+		trusses_root.visible = not is_menu
+
+func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vector3.ZERO, with_collision: bool = true, target_parent: Node3D = null) -> Node3D:
 	var root: Node3D
 	if with_collision:
 		root = StaticBody3D.new()
@@ -226,7 +238,8 @@ func _add_box(pos: Vector3, size: Vector3, mat: Material, rot_deg: Vector3 = Vec
 		col.shape = shape
 		root.add_child(col)
 
-	geometry_root.add_child(root)
+	var p := target_parent if target_parent != null else geometry_root
+	p.add_child(root)
 	return root
 
 func _add_mirrored_box(pos: Vector3, size: Vector3, mat_a: Material, mat_b: Material = null, rot_deg: Vector3 = Vector3.ZERO, with_collision: bool = true) -> void:
@@ -267,11 +280,11 @@ func _build_architectural_trusses() -> void:
 	var half_l := arena_length * 0.5 - 6.0
 	var z_pos := -half_l
 	while z_pos <= half_l + 0.1:
-		_add_box(Vector3(0, WALL_HEIGHT + 0.85, z_pos), Vector3(arena_width + 1.0, 0.55, 0.45), mat_steel, Vector3.ZERO, false)
+		_add_box(Vector3(0, WALL_HEIGHT + 0.85, z_pos), Vector3(arena_width + 1.0, 0.55, 0.45), mat_steel, Vector3.ZERO, false, trusses_root)
 		z_pos += 8.0
 	var rail_x := arena_width * 0.22
-	_add_box(Vector3(-rail_x, WALL_HEIGHT + 1.1, 0), Vector3(0.35, 0.35, arena_length), mat_steel, Vector3.ZERO, false)
-	_add_box(Vector3(rail_x, WALL_HEIGHT + 1.1, 0), Vector3(0.35, 0.35, arena_length), mat_steel, Vector3.ZERO, false)
+	_add_box(Vector3(-rail_x, WALL_HEIGHT + 1.1, 0), Vector3(0.35, 0.35, arena_length), mat_steel, Vector3.ZERO, false, trusses_root)
+	_add_box(Vector3(rail_x, WALL_HEIGHT + 1.1, 0), Vector3(0.35, 0.35, arena_length), mat_steel, Vector3.ZERO, false, trusses_root)
 
 # --- MAP 1: MIRRORED ARENA (46 x 32m) ---
 

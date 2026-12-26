@@ -14,6 +14,7 @@ var max_players: int = 2 # 2..12
 var team_mode: String = "2_team" # "2_team", "ffa"
 var friendly_fire: bool = false
 var bot_fill_count: int = 0 # 0..11
+var bot_roster: Array = [] # optional [{ "name": String, "team": int, "difficulty": int }]
 
 var flow_type: String = "round" # "round", "respawn"
 var score_limit: int = 7 # rounds to win, kills to win, or KOTH seconds
@@ -57,6 +58,7 @@ func to_dict() -> Dictionary:
 		"team_mode": team_mode,
 		"friendly_fire": friendly_fire,
 		"bot_fill_count": bot_fill_count,
+		"bot_roster": bot_roster.duplicate(true),
 		"flow_type": flow_type,
 		"score_limit": score_limit,
 		"time_limit_s": time_limit_s,
@@ -94,6 +96,9 @@ static func from_dict(d: Dictionary):
 	c.team_mode = str(d.get("team_mode", c.team_mode))
 	c.friendly_fire = bool(d.get("friendly_fire", c.friendly_fire))
 	c.bot_fill_count = clampi(int(d.get("bot_fill_count", c.bot_fill_count)), 0, 11)
+	var br = d.get("bot_roster", [])
+	if br is Array:
+		c.bot_roster = br.duplicate(true)
 	c.flow_type = str(d.get("flow_type", c.flow_type))
 	c.score_limit = maxi(1, int(d.get("score_limit", c.score_limit)))
 	c.time_limit_s = clampf(float(d.get("time_limit_s", c.time_limit_s)), 15.0, 1800.0)

@@ -52,30 +52,43 @@ func _ready() -> void:
 	NetworkManager.remote_respawn_received.connect(_on_remote_respawn)
 	NetworkManager.room_peer_left.connect(_on_room_peer_left)
 
-func start_offline_match(p_arena: Node3D, p_config, player_name: String = "You", bot_difficulty: int = 1, sensitivity: float = 0.0022, fov: float = 85.0) -> void:
+func start_offline_match(p_arena: Node3D, p_config, player_name: String = "You", bot_difficulty: int = 1, sensitivity: float = 0.0022, fov: float = 85.0, local_start_team: int = 0) -> void:
 	arena = p_arena
 	config = p_config.duplicate_config()
 	arena.load_map(config.map_id)
 	_reset_match_containers()
 
 	local_player_id = 0
-	local_team = 0
+	local_team = local_start_team if config.team_mode == "2_team" else 0
 
-	var local_p = _spawn_player_node(0, 0, 0, player_name, true, false, bot_difficulty, false, sensitivity, fov)
+	var local_p = _spawn_player_node(0, 0, local_team, player_name, true, false, bot_difficulty, false, sensitivity, fov)
 	players_by_id[0] = local_p
 
-	var bot_count: int = config.bot_fill_count
-	if bot_count <= 0:
-		bot_count = 1 # At least 1 bot in offline solo play
-	bot_count = clampi(bot_count, 1, config.max_players - 1)
+	var roster: Array = config.bot_roster
+	if not roster.is_empty():
+		var max_bots := clampi(roster.size(), 1, config.max_players - 1)
+		for i in range(max_bots):
+			var entry: Dictionary = roster[i]
+			var bid := 100 + i
+			var bslot := i + 1
+			var bteam := int(entry.get("team", bslot % 2)) if config.team_mode == "2_team" else bslot
+			var bdiff := clampi(int(entry.get("difficulty", bot_difficulty)), 0, 2)
+			var bname := str(entry.get("name", "Bot %d" % (i + 1)))
+			var bot = _spawn_player_node(bid, bslot, bteam, bname, false, true, bdiff, false, sensitivity, fov)
+			players_by_id[bid] = bot
+	else:
+		var bot_count: int = config.bot_fill_count
+		if bot_count <= 0:
+			bot_count = 1
+		bot_count = clampi(bot_count, 1, config.max_players - 1)
 
-	for i in range(bot_count):
-		var bid := 100 + i
-		var bslot := i + 1
-		var bteam := (bslot % 2) if config.team_mode == "2_team" else bslot
-		var bname := "Bot %d" % (i + 1)
-		var bot = _spawn_player_node(bid, bslot, bteam, bname, false, true, bot_difficulty, false, sensitivity, fov)
-		players_by_id[bid] = bot
+		for i in range(bot_count):
+			var bid := 100 + i
+			var bslot := i + 1
+			var bteam := (bslot % 2) if config.team_mode == "2_team" else bslot
+			var bname := "Bot %d" % (i + 1)
+			var bot = _spawn_player_node(bid, bslot, bteam, bname, false, true, bot_difficulty, false, sensitivity, fov)
+			players_by_id[bid] = bot
 
 	_begin_match()
 
@@ -100,7 +113,9 @@ func start_online_room_match(p_arena: Node3D, room_data: Dictionary, sensitivity
 		players_by_id[pid] = p
 
 	# Spawn host-simulated bot backfill in online custom rooms if configured
-	var bot_slots := clampi(config.bot_fill_count, 0, maxi(0, config.max_players - members.size()))
+	var roster: Array = config.bot_roster
+	var desired_bots: int = roster.size() if not roster.is_empty() else config.bot_fill_count
+	var bot_slots := clampi(desired_bots, 0, maxi(0, config.max_players - members.size()))
 	var host_simulates := NetworkManager.is_room_host()
 	var count_a := 0
 	var count_b := 0
@@ -112,15 +127,22 @@ func start_online_room_match(p_arena: Node3D, room_data: Dictionary, sensitivity
 		var bid := 100 + i
 		var bslot := members.size() + i
 		var bteam := bslot
-		if config.team_mode == "2_team":
+		var bdiff := 1
+		var bname := "Bot %d" % (i + 1)
+		if i < roster.size():
+			var entry: Dictionary = roster[i]
+			bdiff = clampi(int(entry.get("difficulty", 1)), 0, 2)
+			bname = str(entry.get("name", bname))
+			if config.team_mode == "2_team":
+				bteam = clampi(int(entry.get("team", 1)), 0, 1)
+		elif config.team_mode == "2_team":
 			if count_a <= count_b:
 				bteam = 0
 				count_a += 1
 			else:
 				bteam = 1
 				count_b += 1
-		var bname := "Bot %d" % (i + 1)
-		var bot = _spawn_player_node(bid, bslot, bteam, bname, false, host_simulates, 1, not host_simulates, sensitivity, fov)
+		var bot = _spawn_player_node(bid, bslot, bteam, bname, false, host_simulates, bdiff, not host_simulates, sensitivity, fov)
 		players_by_id[bid] = bot
 
 	_begin_match()
