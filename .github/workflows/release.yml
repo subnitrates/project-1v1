@@ -78,7 +78,6 @@ jobs:
             dist/sha256sums.txt
 
       - name: Notify Discord Webhook (optional)
-        if: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
         shell: bash
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -86,6 +85,10 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
+          if [ -z "${DISCORD_WEBHOOK_URL}" ]; then
+            echo "No DISCORD_WEBHOOK_URL secret set; skipping Discord notification."
+            exit 0
+          fi
           curl -H "Content-Type: application/json" \
             -X POST \
             -d "{\"embeds\":[{\"title\":\"${TITLE}\",\"description\":\"New build published and ready in Sub Studio Launcher.\",\"url\":\"${REPO_URL}/releases/tag/${TAG}\",\"color\":3718648}]}" \
