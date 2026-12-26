@@ -1,0 +1,9 @@
+services:
+  project-1v1-server:
+    build: .
+    container_name: project-1v1-server
+    restart: unless-stopped
+    environment:
+      - SERVER_MODE=1
+    ports:
+      - "7777:7777/udp"
