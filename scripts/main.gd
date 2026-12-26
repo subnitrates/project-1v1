@@ -1,8 +1,11 @@
 extends Node3D
 
 # Root scene controller for Project 1v1.
-# Clean, simple Main Menu, Online Lobby view, and standard PC FPS Settings
-# (Display Mode, Resolution, Render Scale, Anti-Aliasing, Shadows, VSync, FPS Cap, FOV, Sensitivity, Volume, F1 FPS).
+# - Live orbiting 3D camera over the arena behind the main menu
+# - Cohesive dark-slate & cyan tactical UI with custom geometric font
+# - Clean Online lobby (backend server settings tucked into Direct Connect)
+# - Standard PC FPS Settings + dedicated Controls tab
+# - Discord Rich Presence hooks
 
 const MirroredArenaScript := preload("res://scripts/arena/mirrored_arena.gd")
 const MatchManagerScript := preload("res://scripts/game/match_manager.gd")
@@ -18,31 +21,45 @@ const RESOLUTIONS: Array[Vector2i] = [
 const RENDER_SCALES: Array[float] = [0.75, 1.0, 1.25]
 const FPS_CAPS: Array[int] = [0, 240, 144, 120, 60]
 
+# Cohesive UI palette
+const COL_PANEL := Color(0.07, 0.09, 0.13, 0.88)
+const COL_BORDER := Color(0.20, 0.25, 0.34, 0.85)
+const COL_BTN := Color(0.12, 0.16, 0.23, 0.92)
+const COL_BTN_HOVER := Color(0.18, 0.24, 0.34, 0.98)
+const COL_ACCENT := Color(0.18, 0.68, 0.92, 0.95)
+const COL_ACCENT_HOVER := Color(0.26, 0.76, 0.98, 1.0)
+const COL_TEXT_MUTED := Color(0.62, 0.69, 0.78)
+
 var arena: Node3D
 var match_manager: Node
 var hud: CanvasLayer
+var menu_camera: Camera3D
+var menu_cam_angle: float = 0.45
 
 var menu_layer: CanvasLayer
 var main_view: VBoxContainer
 var online_view: VBoxContainer
+var direct_view: VBoxContainer
 var settings_view: VBoxContainer
+var controls_view: VBoxContainer
 var resume_btn: Button
 var status_label: Label
 var server_host_input: LineEdit
 var server_port_input: LineEdit
 var room_code_input: LineEdit
+var discord_id_input: LineEdit
 var fps_check: CheckBox
 
 var match_active: bool = false
 
-# Regular-user settings
-var sensitivity_ui: float = 3.5 # 1.0 to 10.0
+# Saved user settings
+var sensitivity_ui: float = 3.5
 var player_fov: float = 85.0
 var master_volume: float = 0.80
-var display_mode: int = 0 # 0=Windowed, 1=Borderless, 2=Fullscreen
+var display_mode: int = 0
 var resolution_index: int = 0
-var render_scale_index: int = 1 # 100% Native
-var aa_mode: int = 0 # 0=Off, 1=2x MSAA, 2=4x MSAA
+var render_scale_index: int = 1
+var aa_mode: int = 0
 var shadows_enabled: bool = true
 var vsync_enabled: bool = false
 var fps_cap_index: int = 0
@@ -53,6 +70,13 @@ func _ready() -> void:
 
 	arena = MirroredArenaScript.new()
 	add_child(arena)
+
+	# Live 3D arena flyover camera for the Main Menu background
+	menu_camera = Camera3D.new()
+	menu_camera.fov = 62.0
+	menu_camera.current = not NetworkManager.is_dedicated_server
+	add_child(menu_camera)
+	_update_menu_camera(0.0)
 
 	match_manager = MatchManagerScript.new()
 	add_child(match_manager)
@@ -72,6 +96,18 @@ func _ready() -> void:
 
 	if not NetworkManager.is_dedicated_server:
 		_build_menu_ui()
+		DiscordRPC.set_in_menu()
+
+func _process(delta: float) -> void:
+	if menu_camera and menu_camera.current:
+		_update_menu_camera(delta)
+
+func _update_menu_camera(delta: float) -> void:
+	menu_cam_angle += delta * 0.14
+	var radius := 19.5
+	var cam_pos := Vector3(cos(menu_cam_angle) * radius, 8.8 + sin(menu_cam_angle * 0.7) * 1.2, sin(menu_cam_angle) * radius)
+	menu_camera.global_position = cam_pos
+	menu_camera.look_at(Vector3(0.0, 2.0, 0.0), Vector3.UP)
 
 func _load_settings() -> void:
 	var cfg := ConfigFile.new()
@@ -165,60 +201,94 @@ func _unhandled_input(event: InputEvent) -> void:
 func _show_view(target: VBoxContainer) -> void:
 	main_view.visible = (target == main_view)
 	online_view.visible = (target == online_view)
+	direct_view.visible = (target == direct_view)
 	settings_view.visible = (target == settings_view)
+	controls_view.visible = (target == controls_view)
 
 func _resume_match() -> void:
 	_apply_settings()
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	menu_layer.visible = false
 
-func _make_btn_style(bg: Color) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = bg
-	s.set_corner_radius_all(6)
-	s.content_margin_left = 14
-	s.content_margin_right = 14
-	s.content_margin_top = 10
-	s.content_margin_bottom = 10
-	return s
+func _build_ui_theme() -> Theme:
+	var t := Theme.new()
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Inter", "Arial"])
+	t.default_font = font
+	t.default_font_size = 15
+	return t
+
+func _make_btn(text: String, primary: bool = false) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size = Vector2(0, 42)
+	var base_c := COL_ACCENT if primary else COL_BTN
+	var hover_c := COL_ACCENT_HOVER if primary else COL_BTN_HOVER
+	var fg_c := Color(0.05, 0.08, 0.12) if primary else Color(0.93, 0.96, 0.99)
+
+	var s_norm := StyleBoxFlat.new()
+	s_norm.bg_color = base_c
+	s_norm.set_corner_radius_all(6)
+	s_norm.content_margin_left = 18
+	s_norm.content_margin_right = 18
+
+	var s_hov := s_norm.duplicate()
+	s_hov.bg_color = hover_c
+
+	b.add_theme_stylebox_override("normal", s_norm)
+	b.add_theme_stylebox_override("hover", s_hov)
+	b.add_theme_stylebox_override("pressed", s_hov)
+	b.add_theme_color_override("font_color", fg_c)
+	b.add_theme_color_override("font_hover_color", fg_c)
+	return b
 
 func _build_menu_ui() -> void:
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 10
 	add_child(menu_layer)
 
-	var bg := ColorRect.new()
-	bg.color = Color(0.05, 0.07, 0.10, 0.82)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	menu_layer.add_child(bg)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.theme = _build_ui_theme()
+	menu_layer.add_child(root)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	menu_layer.add_child(center)
+	# Subtle left-edge vignette so the live 3D arena remains clearly visible
+	var scrim := ColorRect.new()
+	scrim.color = Color(0.04, 0.06, 0.10, 0.35)
+	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(scrim)
 
+	# Left-aligned floating panel
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(480, 0)
+	panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
+	panel.offset_left = 56
+	panel.offset_right = 516
+	panel.offset_top = -270
+	panel.offset_bottom = 270
 	var pstyle := StyleBoxFlat.new()
-	pstyle.bg_color = Color(0.09, 0.11, 0.16, 0.96)
-	pstyle.border_color = Color(0.20, 0.26, 0.36)
+	pstyle.bg_color = COL_PANEL
+	pstyle.border_color = COL_BORDER
 	pstyle.set_border_width_all(1)
 	pstyle.set_corner_radius_all(10)
 	panel.add_theme_stylebox_override("panel", pstyle)
-	center.add_child(panel)
+	root.add_child(panel)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 28)
 	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_top", 26)
 	margin.add_theme_constant_override("margin_bottom", 24)
 	panel.add_child(margin)
 
-	var root_box := VBoxContainer.new()
-	margin.add_child(root_box)
+	var container := VBoxContainer.new()
+	margin.add_child(container)
 
-	_build_main_view(root_box)
-	_build_online_view(root_box)
-	_build_settings_view(root_box)
+	_build_main_view(container)
+	_build_online_view(container)
+	_build_direct_connect_view(container)
+	_build_settings_view(container)
+	_build_controls_view(container)
 	_show_view(main_view)
 
 func _build_main_view(parent: VBoxContainer) -> void:
@@ -228,47 +298,46 @@ func _build_main_view(parent: VBoxContainer) -> void:
 
 	var title := Label.new()
 	title.text = "PROJECT 1v1"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 32)
+	title.add_theme_font_size_override("font_size", 36)
 	title.add_theme_color_override("font_color", Color.WHITE)
 	main_view.add_child(title)
 
-	resume_btn = Button.new()
-	resume_btn.text = "Resume Match"
+	var sub := Label.new()
+	sub.text = "MIRRORED ARENA  |  FIRST TO 7"
+	sub.add_theme_font_size_override("font_size", 12)
+	sub.add_theme_color_override("font_color", COL_ACCENT)
+	main_view.add_child(sub)
+
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 12)
+	main_view.add_child(spacer)
+
+	resume_btn = _make_btn("RESUME MATCH", true)
 	resume_btn.visible = false
-	resume_btn.add_theme_stylebox_override("normal", _make_btn_style(Color(0.14, 0.62, 0.35)))
 	resume_btn.pressed.connect(_resume_match)
 	main_view.add_child(resume_btn)
 
-	var btn_bot := Button.new()
-	btn_bot.text = "Play vs Bot"
-	btn_bot.add_theme_stylebox_override("normal", _make_btn_style(Color(0.15, 0.54, 0.84)))
+	var btn_bot := _make_btn("PLAY VS BOT", true)
 	btn_bot.pressed.connect(_start_bot_practice)
 	main_view.add_child(btn_bot)
 
-	var btn_online := Button.new()
-	btn_online.text = "Play Online"
-	btn_online.add_theme_stylebox_override("normal", _make_btn_style(Color(0.18, 0.24, 0.34)))
+	var btn_online := _make_btn("PLAY ONLINE")
 	btn_online.pressed.connect(func(): _show_view(online_view))
 	main_view.add_child(btn_online)
 
-	var btn_settings := Button.new()
-	btn_settings.text = "Settings"
-	btn_settings.add_theme_stylebox_override("normal", _make_btn_style(Color(0.18, 0.24, 0.34)))
+	var btn_settings := _make_btn("SETTINGS")
 	btn_settings.pressed.connect(func(): _show_view(settings_view))
 	main_view.add_child(btn_settings)
 
-	var btn_quit := Button.new()
-	btn_quit.text = "Quit"
-	btn_quit.add_theme_stylebox_override("normal", _make_btn_style(Color(0.24, 0.16, 0.18)))
+	var btn_quit := _make_btn("QUIT")
 	btn_quit.pressed.connect(func(): get_tree().quit())
 	main_view.add_child(btn_quit)
 
 	status_label = Label.new()
-	status_label.text = "WASD Move | Shift Sprint | Ctrl/C Slide | F1 FPS | Esc Menu"
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status_label.add_theme_font_size_override("font_size", 11)
-	status_label.add_theme_color_override("font_color", Color(0.60, 0.68, 0.78))
+	status_label.text = ""
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	status_label.add_theme_font_size_override("font_size", 13)
+	status_label.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	main_view.add_child(status_label)
 
 func _build_online_view(parent: VBoxContainer) -> void:
@@ -277,61 +346,88 @@ func _build_online_view(parent: VBoxContainer) -> void:
 	parent.add_child(online_view)
 
 	var title := Label.new()
-	title.text = "Play Online"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.text = "PLAY ONLINE"
 	title.add_theme_font_size_override("font_size", 24)
 	online_view.add_child(title)
 
-	var host_row := HBoxContainer.new()
-	online_view.add_child(host_row)
-	server_host_input = LineEdit.new()
-	server_host_input.text = NetworkManager.server_host
-	server_host_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	host_row.add_child(server_host_input)
-
-	server_port_input = LineEdit.new()
-	server_port_input.text = str(NetworkManager.server_port)
-	server_port_input.custom_minimum_size = Vector2(72, 0)
-	host_row.add_child(server_port_input)
-
-	var btn_quick := Button.new()
-	btn_quick.text = "Quick Match"
-	btn_quick.add_theme_stylebox_override("normal", _make_btn_style(Color(0.15, 0.54, 0.84)))
+	var btn_quick := _make_btn("QUICK MATCH", true)
 	btn_quick.pressed.connect(_on_quick_match_pressed)
 	online_view.add_child(btn_quick)
+
+	var btn_create := _make_btn("CREATE PRIVATE MATCH")
+	btn_create.pressed.connect(_on_create_room_pressed)
+	online_view.add_child(btn_create)
 
 	var room_row := HBoxContainer.new()
 	room_row.add_theme_constant_override("separation", 8)
 	online_view.add_child(room_row)
 
-	var btn_create := Button.new()
-	btn_create.text = "Create Room"
-	btn_create.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	btn_create.pressed.connect(_on_create_room_pressed)
-	room_row.add_child(btn_create)
-
 	room_code_input = LineEdit.new()
-	room_code_input.placeholder_text = "CODE"
+	room_code_input.placeholder_text = "Enter 4-letter code"
 	room_code_input.max_length = 4
-	room_code_input.custom_minimum_size = Vector2(80, 0)
+	room_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	room_row.add_child(room_code_input)
 
-	var btn_join := Button.new()
-	btn_join.text = "Join"
+	var btn_join := _make_btn("JOIN")
+	btn_join.custom_minimum_size = Vector2(96, 38)
 	btn_join.pressed.connect(_on_join_room_pressed)
 	room_row.add_child(btn_join)
 
-	var btn_back := Button.new()
-	btn_back.text = "Back"
+	var btn_direct := _make_btn("DIRECT CONNECT")
+	btn_direct.pressed.connect(func(): _show_view(direct_view))
+	online_view.add_child(btn_direct)
+
+	var btn_back := _make_btn("BACK")
 	btn_back.pressed.connect(func(): _show_view(main_view))
 	online_view.add_child(btn_back)
+
+func _build_direct_connect_view(parent: VBoxContainer) -> void:
+	direct_view = VBoxContainer.new()
+	direct_view.add_theme_constant_override("separation", 10)
+	parent.add_child(direct_view)
+
+	var title := Label.new()
+	title.text = "DIRECT CONNECT"
+	title.add_theme_font_size_override("font_size", 22)
+	direct_view.add_child(title)
+
+	var lbl := Label.new()
+	lbl.text = "Custom Server Address & Port"
+	lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	direct_view.add_child(lbl)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	direct_view.add_child(row)
+
+	server_host_input = LineEdit.new()
+	server_host_input.text = NetworkManager.server_host
+	server_host_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(server_host_input)
+
+	server_port_input = LineEdit.new()
+	server_port_input.text = str(NetworkManager.server_port)
+	server_port_input.custom_minimum_size = Vector2(76, 0)
+	row.add_child(server_port_input)
+
+	var btn_save := _make_btn("SAVE SERVER", true)
+	btn_save.pressed.connect(func():
+		_save_server_fields()
+		_show_view(online_view)
+	)
+	direct_view.add_child(btn_save)
+
+	var btn_back := _make_btn("BACK")
+	btn_back.pressed.connect(func(): _show_view(online_view))
+	direct_view.add_child(btn_back)
 
 func _add_option_row(parent: VBoxContainer, label_text: String, items: Array[String], selected: int, on_change: Callable) -> void:
 	var row := HBoxContainer.new()
 	parent.add_child(row)
 	var lbl := Label.new()
 	lbl.text = label_text
-	lbl.custom_minimum_size = Vector2(180, 0)
+	lbl.custom_minimum_size = Vector2(165, 0)
+	lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	row.add_child(lbl)
 	var opt := OptionButton.new()
 	for i in range(items.size()):
@@ -343,14 +439,21 @@ func _add_option_row(parent: VBoxContainer, label_text: String, items: Array[Str
 
 func _build_settings_view(parent: VBoxContainer) -> void:
 	settings_view = VBoxContainer.new()
-	settings_view.add_theme_constant_override("separation", 10)
+	settings_view.add_theme_constant_override("separation", 8)
 	parent.add_child(settings_view)
 
+	var header := HBoxContainer.new()
+	settings_view.add_child(header)
 	var title := Label.new()
-	title.text = "Settings"
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 24)
-	settings_view.add_child(title)
+	title.text = "SETTINGS"
+	title.add_theme_font_size_override("font_size", 22)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(title)
+
+	var btn_controls := _make_btn("CONTROLS")
+	btn_controls.custom_minimum_size = Vector2(118, 32)
+	btn_controls.pressed.connect(func(): _show_view(controls_view))
+	header.add_child(btn_controls)
 
 	_add_option_row(settings_view, "Display Mode", ["Windowed", "Borderless Fullscreen", "Fullscreen"], display_mode, func(i: int):
 		display_mode = i
@@ -362,7 +465,7 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 		_save_settings()
 		_apply_settings()
 	)
-	_add_option_row(settings_view, "3D Sharpness", ["75% (Performance)", "100% (Native Sharp)", "125% (Super Crisp)"], render_scale_index, func(i: int):
+	_add_option_row(settings_view, "3D Sharpness", ["75% (Performance)", "100% (Native)", "125% (Crisp)"], render_scale_index, func(i: int):
 		render_scale_index = i
 		_save_settings()
 		_apply_settings()
@@ -378,12 +481,13 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 		_apply_settings()
 	)
 
-	# Sensitivity slider (simple 1-10 scale)
+	# Sensitivity
 	var sens_row := HBoxContainer.new()
 	settings_view.add_child(sens_row)
 	var s_lbl := Label.new()
-	s_lbl.text = "Mouse Sensitivity"
-	s_lbl.custom_minimum_size = Vector2(180, 0)
+	s_lbl.text = "Sensitivity"
+	s_lbl.custom_minimum_size = Vector2(165, 0)
+	s_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	sens_row.add_child(s_lbl)
 	var sens_slider := HSlider.new()
 	sens_slider.min_value = 1.0
@@ -394,7 +498,7 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 	sens_row.add_child(sens_slider)
 	var sens_val := Label.new()
 	sens_val.text = "%.1f" % sensitivity_ui
-	sens_val.custom_minimum_size = Vector2(44, 0)
+	sens_val.custom_minimum_size = Vector2(40, 0)
 	sens_row.add_child(sens_val)
 	sens_slider.value_changed.connect(func(v: float):
 		sensitivity_ui = v
@@ -403,12 +507,13 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 		_apply_settings()
 	)
 
-	# FOV slider
+	# FOV
 	var fov_row := HBoxContainer.new()
 	settings_view.add_child(fov_row)
 	var f_lbl := Label.new()
 	f_lbl.text = "Field of View"
-	f_lbl.custom_minimum_size = Vector2(180, 0)
+	f_lbl.custom_minimum_size = Vector2(165, 0)
+	f_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	fov_row.add_child(f_lbl)
 	var fov_slider := HSlider.new()
 	fov_slider.min_value = 75.0
@@ -419,7 +524,7 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 	fov_row.add_child(fov_slider)
 	var fov_val := Label.new()
 	fov_val.text = "%d" % int(player_fov)
-	fov_val.custom_minimum_size = Vector2(44, 0)
+	fov_val.custom_minimum_size = Vector2(40, 0)
 	fov_row.add_child(fov_val)
 	fov_slider.value_changed.connect(func(v: float):
 		player_fov = v
@@ -428,12 +533,13 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 		_apply_settings()
 	)
 
-	# Volume slider
+	# Volume
 	var vol_row := HBoxContainer.new()
 	settings_view.add_child(vol_row)
 	var v_lbl := Label.new()
 	v_lbl.text = "Volume"
-	v_lbl.custom_minimum_size = Vector2(180, 0)
+	v_lbl.custom_minimum_size = Vector2(165, 0)
+	v_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	vol_row.add_child(v_lbl)
 	var vol_slider := HSlider.new()
 	vol_slider.min_value = 0.0
@@ -444,7 +550,7 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 	vol_row.add_child(vol_slider)
 	var vol_val := Label.new()
 	vol_val.text = "%d%%" % int(master_volume * 100.0)
-	vol_val.custom_minimum_size = Vector2(44, 0)
+	vol_val.custom_minimum_size = Vector2(40, 0)
 	vol_row.add_child(vol_val)
 	vol_slider.value_changed.connect(func(v: float):
 		master_volume = v
@@ -453,8 +559,24 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 		_apply_settings()
 	)
 
+	# Discord App ID (optional)
+	var disc_row := HBoxContainer.new()
+	settings_view.add_child(disc_row)
+	var d_lbl := Label.new()
+	d_lbl.text = "Discord App ID"
+	d_lbl.custom_minimum_size = Vector2(165, 0)
+	d_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	disc_row.add_child(d_lbl)
+	discord_id_input = LineEdit.new()
+	discord_id_input.text = DiscordRPC.app_id
+	discord_id_input.placeholder_text = "Optional"
+	discord_id_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	discord_id_input.text_submitted.connect(func(val: String): DiscordRPC.save_app_id(val))
+	discord_id_input.focus_exited.connect(func(): DiscordRPC.save_app_id(discord_id_input.text))
+	disc_row.add_child(discord_id_input)
+
 	var toggles := HBoxContainer.new()
-	toggles.add_theme_constant_override("separation", 18)
+	toggles.add_theme_constant_override("separation", 16)
 	settings_view.add_child(toggles)
 
 	var vsync_chk := CheckBox.new()
@@ -487,13 +609,51 @@ func _build_settings_view(parent: VBoxContainer) -> void:
 	)
 	toggles.add_child(fps_check)
 
-	var btn_back := Button.new()
-	btn_back.text = "Back"
-	btn_back.add_theme_stylebox_override("normal", _make_btn_style(Color(0.15, 0.54, 0.84)))
+	var btn_back := _make_btn("BACK", true)
 	btn_back.pressed.connect(func(): _show_view(main_view))
 	settings_view.add_child(btn_back)
 
+func _build_controls_view(parent: VBoxContainer) -> void:
+	controls_view = VBoxContainer.new()
+	controls_view.add_theme_constant_override("separation", 8)
+	parent.add_child(controls_view)
+
+	var title := Label.new()
+	title.text = "CONTROLS"
+	title.add_theme_font_size_override("font_size", 22)
+	controls_view.add_child(title)
+
+	var binds: Array = [
+		["Move", "W / A / S / D"],
+		["Sprint", "Left Shift"],
+		["Slide", "Left Ctrl or C (while sprinting)"],
+		["Jump", "Space"],
+		["Fire", "Left Mouse"],
+		["Aim Down Sights", "Right Mouse"],
+		["Reload", "R"],
+		["Toggle FPS Counter", "F1"],
+		["Pause / Menu", "Escape"]
+	]
+	for pair in binds:
+		var row := HBoxContainer.new()
+		controls_view.add_child(row)
+		var act := Label.new()
+		act.text = pair[0]
+		act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		act.add_theme_color_override("font_color", COL_TEXT_MUTED)
+		row.add_child(act)
+		var key := Label.new()
+		key.text = pair[1]
+		key.add_theme_color_override("font_color", Color.WHITE)
+		row.add_child(key)
+
+	var btn_back := _make_btn("BACK TO SETTINGS", true)
+	btn_back.pressed.connect(func(): _show_view(settings_view))
+	controls_view.add_child(btn_back)
+
 func _start_bot_practice() -> void:
+	if menu_camera:
+		menu_camera.current = false
 	match_manager.start_solo_bot_match(arena, 1, _sens_to_radians(), player_fov)
 	var local_p = match_manager.get_local_player()
 	if local_p:
@@ -528,7 +688,7 @@ func _on_create_room_pressed() -> void:
 func _on_join_room_pressed() -> void:
 	var code := room_code_input.text.strip_edges().to_upper()
 	if code.length() != 4:
-		status_label.text = "Enter a 4-letter room code first."
+		status_label.text = "Enter a 4-letter room code."
 		return
 	_save_server_fields()
 	NetworkManager.connect_to_server(NetworkManager.server_host, NetworkManager.server_port, func():
@@ -537,15 +697,19 @@ func _on_join_room_pressed() -> void:
 
 func _on_room_code_created(code: String) -> void:
 	room_code_input.text = code
+	DiscordRPC.set_private_lobby(code)
 
 func _on_network_status(msg: String) -> void:
 	if status_label:
 		status_label.text = msg
 
 func _on_match_finished(winner_slot: int, score_p0: int, score_p1: int) -> void:
+	if menu_camera:
+		menu_camera.current = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	menu_layer.visible = true
 	_show_view(main_view)
+	DiscordRPC.set_in_menu()
 	if resume_btn:
 		resume_btn.visible = false
 	if status_label:

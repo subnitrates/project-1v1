@@ -9,6 +9,7 @@ config/name="Project 1v1"
 config/description="Competitive 1v1 FPS arena shooter (COD x Valorant x CSGO x Halo) with mirrored maps and shared round weapons."
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
+config/icon="res://icon.png"
 
 [rendering]
 
@@ -20,6 +21,7 @@ anti_aliasing/quality/msaa_3d=0
 
 WeaponCatalog="*res://scripts/weapons/weapon_catalog.gd"
 SfxManager="*res://scripts/audio/sfx_manager.gd"
+DiscordRPC="*res://scripts/network/discord_rpc.gd"
 NetworkManager="*res://scripts/network/network_manager.gd"
 
 [display]

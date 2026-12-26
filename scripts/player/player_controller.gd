@@ -198,6 +198,49 @@ func _add_part(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> Me
 	parent.add_child(mi)
 	return mi
 
+func _add_cyl(parent: Node3D, pos: Vector3, radius: float, height: float, mat: Material, rot_deg: Vector3 = Vector3(90.0, 0.0, 0.0)) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	cm.height = height
+	cm.radial_segments = 12
+	mi.mesh = cm
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	mi.material_override = mat
+	parent.add_child(mi)
+	return mi
+
+func _add_fp_arms(is_pistol: bool) -> void:
+	var sleeve_mat := StandardMaterial3D.new()
+	sleeve_mat.albedo_color = Color(0.14, 0.17, 0.22)
+	sleeve_mat.roughness = 0.72
+
+	var armor_cuff := StandardMaterial3D.new()
+	armor_cuff.albedo_color = Color(0.24, 0.29, 0.36)
+	armor_cuff.roughness = 0.42
+	armor_cuff.metallic = 0.4
+
+	var glove_mat := StandardMaterial3D.new()
+	glove_mat.albedo_color = Color(0.10, 0.11, 0.13)
+	glove_mat.roughness = 0.85
+
+	# Right trigger hand + forearm
+	_add_part(weapon_pivot, Vector3(0.015, -0.075, 0.06), Vector3(0.068, 0.072, 0.085), glove_mat)
+	_add_cyl(weapon_pivot, Vector3(0.09, -0.15, 0.24), 0.044, 0.32, sleeve_mat, Vector3(72.0, -24.0, 0.0))
+	_add_cyl(weapon_pivot, Vector3(0.055, -0.11, 0.15), 0.049, 0.06, armor_cuff, Vector3(72.0, -24.0, 0.0))
+
+	# Left support hand + forearm
+	if is_pistol:
+		_add_part(weapon_pivot, Vector3(-0.025, -0.08, 0.045), Vector3(0.064, 0.068, 0.08), glove_mat)
+		_add_cyl(weapon_pivot, Vector3(-0.14, -0.16, 0.21), 0.043, 0.32, sleeve_mat, Vector3(74.0, 32.0, 0.0))
+		_add_cyl(weapon_pivot, Vector3(-0.085, -0.115, 0.13), 0.048, 0.055, armor_cuff, Vector3(74.0, 32.0, 0.0))
+	else:
+		_add_part(weapon_pivot, Vector3(-0.022, -0.045, -0.19), Vector3(0.066, 0.064, 0.095), glove_mat)
+		_add_cyl(weapon_pivot, Vector3(-0.17, -0.15, 0.05), 0.045, 0.36, sleeve_mat, Vector3(68.0, 34.0, 0.0))
+		_add_cyl(weapon_pivot, Vector3(-0.095, -0.095, -0.07), 0.050, 0.065, armor_cuff, Vector3(68.0, 34.0, 0.0))
+
 func _rebuild_weapon_viewmodel() -> void:
 	if weapon_pivot == null:
 		return
@@ -205,57 +248,88 @@ func _rebuild_weapon_viewmodel() -> void:
 		if c != muzzle_flash_mesh and c != muzzle_light:
 			c.queue_free()
 
-	var gun_dark := StandardMaterial3D.new()
-	gun_dark.albedo_color = Color(0.12, 0.14, 0.18)
-	gun_dark.roughness = 0.4
-	gun_dark.metallic = 0.55
+	var gun_polymer := StandardMaterial3D.new()
+	gun_polymer.albedo_color = Color(0.13, 0.15, 0.19)
+	gun_polymer.roughness = 0.52
+	gun_polymer.metallic = 0.25
 
-	var gun_metal := StandardMaterial3D.new()
-	gun_metal.albedo_color = Color(0.24, 0.28, 0.34)
-	gun_metal.roughness = 0.32
-	gun_metal.metallic = 0.75
+	var gun_steel := StandardMaterial3D.new()
+	gun_steel.albedo_color = Color(0.28, 0.32, 0.38)
+	gun_steel.roughness = 0.30
+	gun_steel.metallic = 0.78
+
+	var optic_lens := StandardMaterial3D.new()
+	optic_lens.albedo_color = Color(0.15, 0.75, 0.95)
+	optic_lens.emission_enabled = true
+	optic_lens.emission = Color(0.15, 0.75, 0.95)
+	optic_lens.emission_energy_multiplier = 1.1
 
 	var accent_col: Color = weapon_def.get("color", Color(0.22, 0.74, 0.97))
 	var accent := StandardMaterial3D.new()
 	accent.albedo_color = accent_col
-	accent.emission_enabled = true
-	accent.emission = accent_col
-	accent.emission_energy_multiplier = 1.5
+	accent.roughness = 0.35
+	accent.metallic = 0.4
 
 	match weapon_id:
 		"sniper":
-			_add_part(weapon_pivot, Vector3(0, 0, -0.05), Vector3(0.075, 0.11, 0.52), gun_dark)
-			_add_part(weapon_pivot, Vector3(0, 0.02, -0.48), Vector3(0.035, 0.035, 0.48), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.095, -0.06), Vector3(0.055, 0.055, 0.30), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.04, -0.18), Vector3(0.082, 0.018, 0.26), accent)
-			_add_part(weapon_pivot, Vector3(0, -0.09, -0.04), Vector3(0.045, 0.12, 0.09), gun_metal)
-			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.74)
+			_add_fp_arms(false)
+			# Sculpted chassis + fluted cylindrical barrel + muzzle brake + long scope tube
+			_add_part(weapon_pivot, Vector3(0, -0.01, -0.06), Vector3(0.068, 0.095, 0.46), gun_polymer)
+			_add_part(weapon_pivot, Vector3(0, 0.032, -0.08), Vector3(0.052, 0.028, 0.36), gun_steel)
+			_add_cyl(weapon_pivot, Vector3(0, 0.025, -0.50), 0.017, 0.46, gun_steel)
+			_add_cyl(weapon_pivot, Vector3(0, 0.025, -0.74), 0.024, 0.06, gun_polymer)
+			# Scope tube + bells
+			_add_cyl(weapon_pivot, Vector3(0, 0.092, -0.08), 0.020, 0.28, gun_steel)
+			_add_cyl(weapon_pivot, Vector3(0, 0.092, -0.23), 0.028, 0.06, gun_polymer)
+			_add_cyl(weapon_pivot, Vector3(0, 0.092, 0.05), 0.025, 0.05, gun_polymer)
+			_add_part(weapon_pivot, Vector3(0, -0.085, -0.05), Vector3(0.042, 0.11, 0.085), gun_steel)
+			_add_part(weapon_pivot, Vector3(0, 0.005, -0.18), Vector3(0.074, 0.014, 0.22), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.025, -0.78)
 		"battle_rifle":
-			_add_part(weapon_pivot, Vector3(0, 0, -0.04), Vector3(0.08, 0.12, 0.46), gun_dark)
-			_add_part(weapon_pivot, Vector3(0, 0.02, -0.36), Vector3(0.04, 0.04, 0.28), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.09, -0.02), Vector3(0.05, 0.06, 0.24), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.03, -0.14), Vector3(0.088, 0.02, 0.22), accent)
-			_add_part(weapon_pivot, Vector3(0, -0.09, 0.10), Vector3(0.05, 0.13, 0.09), gun_dark)
-			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.52)
+			_add_fp_arms(false)
+			# Halo BR bullpup silhouette with carry-handle optic & rear magazine
+			_add_part(weapon_pivot, Vector3(0, 0.0, -0.04), Vector3(0.072, 0.105, 0.46), gun_polymer)
+			_add_cyl(weapon_pivot, Vector3(0, 0.02, -0.38), 0.018, 0.28, gun_steel)
+			_add_part(weapon_pivot, Vector3(0, 0.082, -0.04), Vector3(0.038, 0.036, 0.24), gun_steel)
+			_add_cyl(weapon_pivot, Vector3(0, 0.095, -0.04), 0.018, 0.14, gun_polymer)
+			_add_part(weapon_pivot, Vector3(0, 0.095, 0.032), Vector3(0.022, 0.022, 0.01), optic_lens)
+			_add_part(weapon_pivot, Vector3(0, -0.09, 0.11), Vector3(0.044, 0.13, 0.08), gun_steel)
+			_add_part(weapon_pivot, Vector3(0, 0.02, -0.15), Vector3(0.078, 0.016, 0.20), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.54)
 		"hand_cannon":
-			_add_part(weapon_pivot, Vector3(0, 0.02, -0.08), Vector3(0.055, 0.075, 0.28), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, -0.06, 0.02), Vector3(0.048, 0.13, 0.085), gun_dark)
-			_add_part(weapon_pivot, Vector3(0, 0.055, -0.10), Vector3(0.06, 0.014, 0.18), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.25)
+			_add_fp_arms(true)
+			# Heavy slide + cylindrical barrel bore + angled ergonomic grip
+			_add_part(weapon_pivot, Vector3(0, 0.025, -0.09), Vector3(0.048, 0.068, 0.27), gun_steel)
+			_add_part(weapon_pivot, Vector3(0, -0.012, -0.07), Vector3(0.044, 0.032, 0.22), gun_polymer)
+			_add_cyl(weapon_pivot, Vector3(0, 0.028, -0.22), 0.014, 0.06, gun_polymer)
+			var grip := _add_part(weapon_pivot, Vector3(0, -0.068, 0.025), Vector3(0.042, 0.125, 0.075), gun_polymer)
+			grip.rotation_degrees.x = 16.0
+			_add_part(weapon_pivot, Vector3(0, 0.062, -0.20), Vector3(0.012, 0.014, 0.02), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.028, -0.27)
 		"smg":
-			_add_part(weapon_pivot, Vector3(0, 0, -0.04), Vector3(0.07, 0.10, 0.34), gun_dark)
-			_add_part(weapon_pivot, Vector3(0, 0.01, -0.26), Vector3(0.036, 0.036, 0.14), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, -0.11, -0.08), Vector3(0.038, 0.18, 0.055), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.04, -0.08), Vector3(0.076, 0.016, 0.16), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.01, -0.36)
+			_add_fp_arms(false)
+			# Compact receiver + suppressed cylindrical barrel + angled stick mag + holo sight
+			_add_part(weapon_pivot, Vector3(0, 0.0, -0.05), Vector3(0.062, 0.088, 0.30), gun_polymer)
+			_add_cyl(weapon_pivot, Vector3(0, 0.012, -0.28), 0.020, 0.18, gun_steel)
+			var smg_mag := _add_part(weapon_pivot, Vector3(0, -0.105, -0.10), Vector3(0.032, 0.17, 0.048), gun_steel)
+			smg_mag.rotation_degrees.x = -12.0
+			_add_part(weapon_pivot, Vector3(0, 0.062, -0.03), Vector3(0.034, 0.032, 0.065), gun_steel)
+			_add_part(weapon_pivot, Vector3(0, 0.062, 0.004), Vector3(0.022, 0.020, 0.008), optic_lens)
+			_add_part(weapon_pivot, Vector3(0, 0.02, -0.10), Vector3(0.068, 0.014, 0.14), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.012, -0.39)
 		_:
-			# Assault Rifle
-			_add_part(weapon_pivot, Vector3(0, 0, -0.04), Vector3(0.078, 0.11, 0.44), gun_dark)
-			_add_part(weapon_pivot, Vector3(0, 0.015, -0.35), Vector3(0.038, 0.038, 0.24), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.078, -0.02), Vector3(0.048, 0.048, 0.14), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, -0.10, -0.10), Vector3(0.045, 0.16, 0.075), gun_metal)
-			_add_part(weapon_pivot, Vector3(0, 0.025, -0.15), Vector3(0.084, 0.018, 0.20), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.015, -0.49)
+			_add_fp_arms(false)
+			# Tactical Carbine / Vandal silhouette: upper/lower receiver, tubular barrel, curved mag, red-dot optic
+			_add_part(weapon_pivot, Vector3(0, 0.0, -0.05), Vector3(0.066, 0.095, 0.40), gun_polymer)
+			_add_part(weapon_pivot, Vector3(0, 0.035, -0.08), Vector3(0.052, 0.026, 0.36), gun_steel)
+			_add_cyl(weapon_pivot, Vector3(0, 0.018, -0.36), 0.017, 0.26, gun_steel)
+			_add_cyl(weapon_pivot, Vector3(0, 0.018, -0.49), 0.022, 0.05, gun_polymer)
+			var ar_mag := _add_part(weapon_pivot, Vector3(0, -0.10, -0.11), Vector3(0.038, 0.15, 0.065), gun_steel)
+			ar_mag.rotation_degrees.x = -14.0
+			_add_part(weapon_pivot, Vector3(0, 0.068, -0.02), Vector3(0.038, 0.034, 0.08), gun_steel)
+			_add_part(weapon_pivot, Vector3(0, 0.068, 0.022), Vector3(0.024, 0.022, 0.008), optic_lens)
+			_add_part(weapon_pivot, Vector3(0, 0.018, -0.16), Vector3(0.072, 0.014, 0.18), accent)
+			muzzle_flash_mesh.position = Vector3(0, 0.018, -0.53)
 
 func setup_player(p_slot: int, p_local: bool, p_bot: bool, p_bot_diff: int = 1) -> void:
 	slot = p_slot

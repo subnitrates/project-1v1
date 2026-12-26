@@ -187,6 +187,10 @@ func _award_round(winner_slot: int, reason: String) -> void:
 	_emit_state()
 
 func _emit_state() -> void:
-	var w_name := str(WeaponCatalog.get_weapon(current_weapon_id)["name"])
+	var w_def := WeaponCatalog.get_weapon(current_weapon_id)
+	var w_name := str(w_def["name"])
+	var w_short := str(w_def["short_name"])
 	var phase_name: String = str(Phase.keys()[phase])
+	if phase == Phase.PRE_ROUND or phase == Phase.ACTIVE or phase == Phase.ROUND_END:
+		DiscordRPC.set_match_state(NetworkManager.is_online_match, round_number, scores[0], scores[1], current_weapon_id, w_short)
 	round_state_changed.emit(phase_name, round_number, scores[0], scores[1], maxf(0.0, phase_timer), w_name, current_banner)
