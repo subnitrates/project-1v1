@@ -1,10 +1,10 @@
 extends Node3D
 
 # Root scene controller for Project 1v1.
-# - Defaults to Borderless Fullscreen for an authentic game feel
+# - Defaults to Borderless Fullscreen
 # - Live orbiting 3D camera over the arena behind the main menu
 # - Seamless Online Lobby (Quick Match, Private Room with copyable 4-letter code, Direct Connect)
-# - Polished full-width tabbed Settings overlay (Video | Audio | Controls | General)
+# - Polished tabbed Settings overlay (Video | Audio | Controls with live Keybind Rebinding | General)
 
 const MirroredArenaScript := preload("res://scripts/arena/mirrored_arena.gd")
 const MatchManagerScript := preload("res://scripts/game/match_manager.gd")
@@ -19,6 +19,19 @@ const RESOLUTIONS: Array[Vector2i] = [
 ]
 const RENDER_SCALES: Array[float] = [0.75, 1.0, 1.25]
 const FPS_CAPS: Array[int] = [0, 240, 144, 120, 60]
+
+const REBINDABLE_ACTIONS: Array = [
+	["move_forward", "Move Forward"],
+	["move_back", "Move Back"],
+	["move_left", "Move Left"],
+	["move_right", "Move Right"],
+	["sprint", "Sprint"],
+	["crouch_slide", "Slide / Crouch"],
+	["jump", "Jump"],
+	["fire", "Fire"],
+	["ads", "Aim Down Sights"],
+	["reload", "Reload"]
+]
 
 # Cohesive UI palette
 const COL_PANEL := Color(0.06, 0.08, 0.12, 0.90)
@@ -52,14 +65,14 @@ var active_tab_index: int = 0
 
 var resume_btn: Button
 var status_label: Label
+var online_status_label: Label
 var lobby_title_label: Label
 var lobby_code_label: Label
 var copy_code_btn: Button
 var server_url_input: LineEdit
 var room_code_input: LineEdit
-var discord_id_input: LineEdit
 
-# Settings controls references (for Reset Defaults / F1 sync)
+# Settings controls references
 var opt_display_mode: OptionButton
 var opt_resolution: OptionButton
 var opt_sharpness: OptionButton
@@ -75,23 +88,29 @@ var lbl_vol_val: Label
 var slider_sens: HSlider
 var lbl_sens_val: Label
 
+# Keybind rebinding state
+var keybind_buttons: Dictionary = {} # action_name -> Button
+var default_keybinds: Dictionary = {} # action_name -> Array[InputEvent]
+var waiting_rebind_action: String = ""
+
 var match_active: bool = false
 var current_room_code: String = ""
 
-# Saved user settings (defaults to Borderless Fullscreen!)
+# Saved user settings (defaults to Borderless Fullscreen)
 var sensitivity_ui: float = 3.5
 var player_fov: float = 85.0
 var master_volume: float = 0.80
-var display_mode: int = 1 # 0=Windowed, 1=Borderless Fullscreen, 2=Fullscreen
-var resolution_index: int = 2 # 1920x1080
-var render_scale_index: int = 1 # 100% Native
-var aa_mode: int = 0 # Off (Sharpest)
+var display_mode: int = 1
+var resolution_index: int = 2
+var render_scale_index: int = 1
+var aa_mode: int = 0
 var shadows_enabled: bool = true
 var vsync_enabled: bool = false
-var fps_cap_index: int = 0 # Unlimited
+var fps_cap_index: int = 0
 var show_fps: bool = false
 
 func _ready() -> void:
+	_capture_default_keybinds()
 	_load_settings()
 
 	arena = MirroredArenaScript.new()
@@ -125,6 +144,12 @@ func _ready() -> void:
 		_build_menu_ui()
 		DiscordRPC.set_in_menu()
 
+func _capture_default_keybinds() -> void:
+	for entry in REBINDABLE_ACTIONS:
+		var act: String = entry[0]
+		if InputMap.has_action(act):
+			default_keybinds[act] = InputMap.action_get_events(act).duplicate(true)
+
 func _process(delta: float) -> void:
 	if menu_camera and menu_camera.current:
 		_update_menu_camera(delta)
@@ -151,6 +176,16 @@ func _load_settings() -> void:
 		fps_cap_index = clampi(int(cfg.get_value("video", "fps_cap_index", 0)), 0, FPS_CAPS.size() - 1)
 		show_fps = bool(cfg.get_value("hud", "show_fps", false))
 
+		# Load saved custom keybinds
+		for entry in REBINDABLE_ACTIONS:
+			var act: String = entry[0]
+			if cfg.has_section_key("keybinds", act):
+				var bind_data: Dictionary = cfg.get_value("keybinds", act, {})
+				var ev := _deserialize_input_event(bind_data)
+				if ev != null and InputMap.has_action(act):
+					InputMap.action_erase_events(act)
+					InputMap.action_add_event(act, ev)
+
 func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("controls", "sensitivity_ui", sensitivity_ui)
@@ -164,7 +199,55 @@ func _save_settings() -> void:
 	cfg.set_value("video", "vsync", vsync_enabled)
 	cfg.set_value("video", "fps_cap_index", fps_cap_index)
 	cfg.set_value("hud", "show_fps", show_fps)
+
+	for entry in REBINDABLE_ACTIONS:
+		var act: String = entry[0]
+		if InputMap.has_action(act):
+			var evs := InputMap.action_get_events(act)
+			if not evs.is_empty():
+				cfg.set_value("keybinds", act, _serialize_input_event(evs[0]))
+
 	cfg.save(SETTINGS_PATH)
+
+func _serialize_input_event(ev: InputEvent) -> Dictionary:
+	if ev is InputEventKey:
+		var code: Key = ev.physical_keycode if ev.physical_keycode != KEY_NONE else ev.keycode
+		return {"type": "key", "code": int(code)}
+	elif ev is InputEventMouseButton:
+		return {"type": "mouse", "button": int(ev.button_index)}
+	return {}
+
+func _deserialize_input_event(data: Dictionary) -> InputEvent:
+	var t := str(data.get("type", ""))
+	if t == "key":
+		var ev := InputEventKey.new()
+		ev.physical_keycode = int(data.get("code", 0)) as Key
+		return ev
+	elif t == "mouse":
+		var ev := InputEventMouseButton.new()
+		ev.button_index = int(data.get("button", 1)) as MouseButton
+		return ev
+	return null
+
+func _format_action_key(act: String) -> String:
+	if not InputMap.has_action(act):
+		return "Unbound"
+	var evs := InputMap.action_get_events(act)
+	if evs.is_empty():
+		return "Unbound"
+	var ev := evs[0]
+	if ev is InputEventKey:
+		var code: Key = ev.physical_keycode if ev.physical_keycode != KEY_NONE else ev.keycode
+		return OS.get_keycode_string(code)
+	elif ev is InputEventMouseButton:
+		match ev.button_index:
+			MOUSE_BUTTON_LEFT: return "Mouse Left"
+			MOUSE_BUTTON_RIGHT: return "Mouse Right"
+			MOUSE_BUTTON_MIDDLE: return "Mouse Middle"
+			MOUSE_BUTTON_XBUTTON1: return "Mouse 4"
+			MOUSE_BUTTON_XBUTTON2: return "Mouse 5"
+			_: return "Mouse %d" % ev.button_index
+	return ev.as_text()
 
 func _reset_default_settings() -> void:
 	sensitivity_ui = 3.5
@@ -178,6 +261,14 @@ func _reset_default_settings() -> void:
 	vsync_enabled = false
 	fps_cap_index = 0
 	show_fps = false
+	waiting_rebind_action = ""
+
+	for act in default_keybinds.keys():
+		if InputMap.has_action(act):
+			InputMap.action_erase_events(act)
+			for ev in default_keybinds[act]:
+				InputMap.action_add_event(act, ev.duplicate())
+
 	_save_settings()
 	_sync_settings_ui()
 	_apply_settings()
@@ -197,6 +288,9 @@ func _sync_settings_ui() -> void:
 	if lbl_vol_val: lbl_vol_val.text = "%d%%" % int(master_volume * 100.0)
 	if slider_sens: slider_sens.value = sensitivity_ui
 	if lbl_sens_val: lbl_sens_val.text = "%.1f" % sensitivity_ui
+	for act in keybind_buttons.keys():
+		var btn: Button = keybind_buttons[act]
+		btn.text = _format_action_key(act)
 
 func _sens_to_radians() -> float:
 	return sensitivity_ui * 0.0006
@@ -237,8 +331,33 @@ func _apply_settings() -> void:
 		local_p.mouse_sensitivity = _sens_to_radians()
 		local_p.base_fov = player_fov
 
+func _input(event: InputEvent) -> void:
+	if waiting_rebind_action.is_empty():
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		get_viewport().set_input_as_handled()
+		var act := waiting_rebind_action
+		waiting_rebind_action = ""
+		if event.keycode != KEY_ESCAPE:
+			var new_ev := InputEventKey.new()
+			new_ev.physical_keycode = event.physical_keycode if event.physical_keycode != KEY_NONE else event.keycode
+			InputMap.action_erase_events(act)
+			InputMap.action_add_event(act, new_ev)
+			_save_settings()
+		_sync_settings_ui()
+	elif event is InputEventMouseButton and event.pressed:
+		get_viewport().set_input_as_handled()
+		var act := waiting_rebind_action
+		waiting_rebind_action = ""
+		var new_ev := InputEventMouseButton.new()
+		new_ev.button_index = event.button_index
+		InputMap.action_erase_events(act)
+		InputMap.action_add_event(act, new_ev)
+		_save_settings()
+		_sync_settings_ui()
+
 func _unhandled_input(event: InputEvent) -> void:
-	if NetworkManager.is_dedicated_server:
+	if NetworkManager.is_dedicated_server or not waiting_rebind_action.is_empty():
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_F1:
@@ -258,6 +377,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_resume_match()
 
 func _show_left_view(target: VBoxContainer) -> void:
+	waiting_rebind_action = ""
 	settings_panel.visible = false
 	left_panel.visible = true
 	main_view.visible = (target == main_view)
@@ -271,6 +391,8 @@ func _open_settings() -> void:
 	_select_settings_tab(active_tab_index)
 
 func _close_settings() -> void:
+	waiting_rebind_action = ""
+	_sync_settings_ui()
 	settings_panel.visible = false
 	left_panel.visible = true
 
@@ -382,13 +504,12 @@ func _build_menu_ui() -> void:
 	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(scrim)
 
-	# Left-aligned floating main menu panel
 	left_panel = PanelContainer.new()
 	left_panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
 	left_panel.offset_left = 64
 	left_panel.offset_right = 470
-	left_panel.offset_top = -240
-	left_panel.offset_bottom = 240
+	left_panel.offset_top = -245
+	left_panel.offset_bottom = 245
 	var pstyle := StyleBoxFlat.new()
 	pstyle.bg_color = COL_PANEL
 	pstyle.border_color = COL_BORDER
@@ -412,7 +533,6 @@ func _build_menu_ui() -> void:
 	_build_lobby_view(left_container)
 	_build_direct_connect_view(left_container)
 
-	# Centered full-width Settings overlay (780x540)
 	_build_settings_overlay(root)
 	_show_left_view(main_view)
 
@@ -443,7 +563,10 @@ func _build_main_view(parent: VBoxContainer) -> void:
 	main_view.add_child(resume_btn)
 
 	var btn_online := _make_btn("PLAY ONLINE", true)
-	btn_online.pressed.connect(func(): _show_left_view(online_view))
+	btn_online.pressed.connect(func():
+		online_status_label.text = ""
+		_show_left_view(online_view)
+	)
 	main_view.add_child(btn_online)
 
 	var btn_bot := _make_btn("PRACTICE VS BOT")
@@ -506,6 +629,13 @@ func _build_online_view(parent: VBoxContainer) -> void:
 	btn_back.pressed.connect(func(): _show_left_view(main_view))
 	online_view.add_child(btn_back)
 
+	online_status_label = Label.new()
+	online_status_label.text = ""
+	online_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	online_status_label.add_theme_font_size_override("font_size", 13)
+	online_status_label.add_theme_color_override("font_color", Color(0.98, 0.55, 0.35))
+	online_view.add_child(online_status_label)
+
 func _build_lobby_view(parent: VBoxContainer) -> void:
 	lobby_view = VBoxContainer.new()
 	lobby_view.add_theme_constant_override("separation", 14)
@@ -557,8 +687,7 @@ func _build_direct_connect_view(parent: VBoxContainer) -> void:
 	direct_view.add_child(title)
 
 	var lbl := Label.new()
-	lbl.text = "Server URL (e.g. wss://1v1.hagenow.dev or ws://192.168.1.118:7777)"
-	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
+	lbl.text = "Custom Server URL"
 	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
 	direct_view.add_child(lbl)
@@ -605,7 +734,6 @@ func _build_settings_overlay(root: Control) -> void:
 	outer.add_theme_constant_override("separation", 14)
 	margin.add_child(outer)
 
-	# Top header + Tab bar
 	var header := HBoxContainer.new()
 	outer.add_child(header)
 	var title := Label.new()
@@ -733,7 +861,7 @@ func _build_settings_overlay(root: Control) -> void:
 	r_vol.add_child(lbl_vol_val)
 	slider_vol.value_changed.connect(func(v: float): master_volume = v; lbl_vol_val.text = "%d%%" % int(v * 100.0); _save_settings(); _apply_settings())
 
-	# --- TAB 2: CONTROLS ---
+	# --- TAB 2: CONTROLS (Interactive Rebinding!) ---
 	var p_ctrl := tab_pages[2]
 	var r_sens := _make_setting_row(p_ctrl, "Mouse Sensitivity", "Aim speed on a 1.0 to 10.0 scale")
 	slider_sens = HSlider.new()
@@ -749,23 +877,20 @@ func _build_settings_overlay(root: Control) -> void:
 	r_sens.add_child(lbl_sens_val)
 	slider_sens.value_changed.connect(func(v: float): sensitivity_ui = v; lbl_sens_val.text = "%.1f" % v; _save_settings(); _apply_settings())
 
-	var binds: Array = [
-		["Move", "W / A / S / D"],
-		["Sprint", "Left Shift"],
-		["Slide", "Left Ctrl or C (while sprinting)"],
-		["Jump", "Space"],
-		["Fire", "Left Mouse Button"],
-		["Aim Down Sights", "Right Mouse Button"],
-		["Reload", "R"],
-		["Toggle FPS Counter", "F1"],
-		["Pause / Menu", "Escape"]
-	]
-	for pair in binds:
-		var r_bind := _make_setting_row(p_ctrl, pair[0], "")
-		var k_lbl := Label.new()
-		k_lbl.text = pair[1]
-		k_lbl.add_theme_color_override("font_color", COL_ACCENT)
-		r_bind.add_child(k_lbl)
+	keybind_buttons.clear()
+	for entry in REBINDABLE_ACTIONS:
+		var act: String = entry[0]
+		var label_text: String = entry[1]
+		var r_bind := _make_setting_row(p_ctrl, label_text, "Click to rebind (Esc to cancel)")
+		var kb_btn := _make_btn(_format_action_key(act), false, true)
+		kb_btn.custom_minimum_size = Vector2(160, 34)
+		kb_btn.pressed.connect(func():
+			waiting_rebind_action = act
+			_sync_settings_ui()
+			kb_btn.text = "Press any key..."
+		)
+		r_bind.add_child(kb_btn)
+		keybind_buttons[act] = kb_btn
 
 	# --- TAB 3: GENERAL ---
 	var p_gen := tab_pages[3]
@@ -774,15 +899,6 @@ func _build_settings_overlay(root: Control) -> void:
 	chk_fps.button_pressed = show_fps
 	chk_fps.toggled.connect(func(on: bool): show_fps = on; _save_settings(); _apply_settings())
 	r_fps_chk.add_child(chk_fps)
-
-	var r_disc := _make_setting_row(p_gen, "Discord Application ID", "Optional: shows live match status on your Discord profile")
-	discord_id_input = LineEdit.new()
-	discord_id_input.text = DiscordRPC.app_id
-	discord_id_input.placeholder_text = "Paste App ID"
-	discord_id_input.custom_minimum_size = Vector2(220, 32)
-	discord_id_input.text_submitted.connect(func(val: String): DiscordRPC.save_app_id(val))
-	discord_id_input.focus_exited.connect(func(): DiscordRPC.save_app_id(discord_id_input.text))
-	r_disc.add_child(discord_id_input)
 
 	# Bottom bar: Reset Defaults + Done
 	var footer := HBoxContainer.new()
@@ -828,6 +944,7 @@ func _attach_local_player_hud() -> void:
 
 func _on_quick_match_pressed() -> void:
 	current_room_code = ""
+	online_status_label.text = ""
 	lobby_title_label.text = "QUICK MATCH"
 	lobby_code_label.text = "SEARCHING..."
 	copy_code_btn.visible = false
@@ -838,6 +955,7 @@ func _on_quick_match_pressed() -> void:
 
 func _on_create_room_pressed() -> void:
 	current_room_code = ""
+	online_status_label.text = ""
 	lobby_title_label.text = "CREATING LOBBY..."
 	lobby_code_label.text = "..."
 	copy_code_btn.visible = false
@@ -849,8 +967,9 @@ func _on_create_room_pressed() -> void:
 func _on_join_room_pressed() -> void:
 	var code := room_code_input.text.strip_edges().to_upper()
 	if code.length() != 4:
-		status_label.text = "Enter a 4-letter room code."
+		online_status_label.text = "Enter a 4-letter room code."
 		return
+	online_status_label.text = ""
 	lobby_title_label.text = "JOINING ROOM %s" % code
 	lobby_code_label.text = code
 	copy_code_btn.visible = false
@@ -870,8 +989,12 @@ func _on_room_code_created(code: String) -> void:
 func _on_network_status(msg: String) -> void:
 	if status_label:
 		status_label.text = msg
+	if online_status_label:
+		online_status_label.text = msg
 
 func _on_connection_failed(reason: String) -> void:
+	if online_status_label:
+		online_status_label.text = reason
 	if status_label:
 		status_label.text = reason
 	_show_left_view(online_view)
