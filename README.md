@@ -1,6 +1,6 @@
 # Project 1v1
 
-Competitive 1v1 FPS arena shooter combining **COD x Valorant x CSGO x Halo** elements, built in **Godot 4 (GDScript)**.
+Competitive 1v1 FPS arena shooter, built in **Godot 4 (GDScript)**.
 
 ## Core Pillars
 - **100% Mirrored 3-Lane Greybox Arena:** Procedurally built with exact 180-degree rotational symmetry (elevated center bridge, dual ramps, left/right flanks, head-glitch cover) so neither spawn has an advantage.
