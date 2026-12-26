@@ -37,7 +37,7 @@ jobs:
       - name: Setup Godot 4 Export Templates
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.4.1
+          version: 4.8
           use-dotnet: false
           include-templates: true
 
