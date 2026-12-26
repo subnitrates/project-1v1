@@ -130,8 +130,10 @@ func _start_next_round() -> void:
 
 	phase = Phase.PRE_ROUND
 	phase_timer = FREEZE_DURATION
-	var w_name := str(WeaponCatalog.get_weapon(current_weapon_id)["short_name"])
+	var w_def := WeaponCatalog.get_weapon(current_weapon_id)
+	var w_name := str(w_def["short_name"])
 	current_banner = "ROUND %d  |  %s" % [round_number, w_name.to_upper()]
+	DiscordRPC.set_match_state(NetworkManager.is_online_match, round_number, scores[local_slot], scores[1 - local_slot], current_weapon_id, w_name)
 	_emit_state()
 
 func _process(delta: float) -> void:
@@ -241,15 +243,14 @@ func _award_round(winner_slot: int, reason: String) -> void:
 	if arena:
 		arena.set_overtime_active(false)
 	overtime_progress_changed.emit(false, 0.0, 0.0)
+	var w_short := str(WeaponCatalog.get_weapon(current_weapon_id)["short_name"])
+	DiscordRPC.set_match_state(NetworkManager.is_online_match, round_number, scores[local_slot], scores[1 - local_slot], current_weapon_id, w_short)
 	_emit_state()
 
 func _emit_state() -> void:
 	var w_def := WeaponCatalog.get_weapon(current_weapon_id)
 	var w_name := str(w_def["name"])
-	var w_short := str(w_def["short_name"])
 	var phase_name: String = str(Phase.keys()[phase])
 	var my_score := scores[local_slot]
 	var opp_score := scores[1 - local_slot]
-	if phase == Phase.PRE_ROUND or phase == Phase.ACTIVE or phase == Phase.ROUND_END:
-		DiscordRPC.set_match_state(NetworkManager.is_online_match, round_number, my_score, opp_score, current_weapon_id, w_short)
 	round_state_changed.emit(phase_name, round_number, my_score, opp_score, maxf(0.0, phase_timer), w_name, current_banner)

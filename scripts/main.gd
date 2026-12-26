@@ -69,9 +69,13 @@ var status_label: Label
 var online_status_label: Label
 var lobby_title_label: Label
 var lobby_code_label: Label
+var lobby_hint_label: Label
 var copy_code_btn: Button
+var join_room_btn: Button
 var server_url_input: LineEdit
 var room_code_input: LineEdit
+var queue_elapsed: float = 0.0
+var is_searching_quick_match: bool = false
 
 # Settings controls references
 var opt_display_mode: OptionButton
@@ -154,6 +158,10 @@ func _capture_default_keybinds() -> void:
 func _process(delta: float) -> void:
 	if menu_camera and menu_camera.current:
 		_update_menu_camera(delta)
+	if is_searching_quick_match and lobby_view and lobby_view.visible:
+		queue_elapsed += delta
+		var secs := int(queue_elapsed)
+		lobby_code_label.text = "%d:%02d" % [secs / 60, secs % 60]
 
 func _update_menu_camera(delta: float) -> void:
 	menu_cam_angle += delta * 0.14
@@ -428,10 +436,10 @@ func _build_ui_theme() -> Theme:
 	t.default_font_size = 15
 	return t
 
-func _make_btn(text: String, primary: bool = false, align_center: bool = false) -> Button:
+func _make_btn(text: String, primary: bool = false, _align_center: bool = true) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.alignment = HORIZONTAL_ALIGNMENT_CENTER if align_center else HORIZONTAL_ALIGNMENT_LEFT
+	b.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	b.custom_minimum_size = Vector2(0, 42)
 	var base_c := COL_ACCENT if primary else COL_BTN
 	var hover_c := COL_ACCENT_HOVER if primary else COL_BTN_HOVER
@@ -446,11 +454,16 @@ func _make_btn(text: String, primary: bool = false, align_center: bool = false) 
 	var s_hov := s_norm.duplicate()
 	s_hov.bg_color = hover_c
 
+	var s_dis := s_norm.duplicate()
+	s_dis.bg_color = Color(0.10, 0.13, 0.18, 0.55)
+
 	b.add_theme_stylebox_override("normal", s_norm)
 	b.add_theme_stylebox_override("hover", s_hov)
 	b.add_theme_stylebox_override("pressed", s_hov)
+	b.add_theme_stylebox_override("disabled", s_dis)
 	b.add_theme_color_override("font_color", fg_c)
 	b.add_theme_color_override("font_hover_color", fg_c)
+	b.add_theme_color_override("font_disabled_color", Color(0.42, 0.48, 0.56))
 	return b
 
 func _make_setting_row(parent: VBoxContainer, title_text: String, subtitle_text: String) -> HBoxContainer:
@@ -504,19 +517,22 @@ func _build_menu_ui() -> void:
 	scrim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(scrim)
 
+	# Left-aligned auto-sizing container (shrinks tightly to content with zero dead space!)
+	var left_anchor := CenterContainer.new()
+	left_anchor.set_anchors_preset(Control.PRESET_LEFT_WIDE)
+	left_anchor.offset_left = 64
+	left_anchor.offset_right = 470
+	root.add_child(left_anchor)
+
 	left_panel = PanelContainer.new()
-	left_panel.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	left_panel.offset_left = 64
-	left_panel.offset_right = 470
-	left_panel.offset_top = -245
-	left_panel.offset_bottom = 245
+	left_panel.custom_minimum_size = Vector2(406, 0)
 	var pstyle := StyleBoxFlat.new()
 	pstyle.bg_color = COL_PANEL
 	pstyle.border_color = COL_BORDER
 	pstyle.set_border_width_all(1)
 	pstyle.set_corner_radius_all(10)
 	left_panel.add_theme_stylebox_override("panel", pstyle)
-	root.add_child(left_panel)
+	left_anchor.add_child(left_panel)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 28)
@@ -662,10 +678,20 @@ func _build_online_view(parent: VBoxContainer) -> void:
 	room_code_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	room_row.add_child(room_code_input)
 
-	var btn_join := _make_btn("JOIN", false, true)
-	btn_join.custom_minimum_size = Vector2(92, 40)
-	btn_join.pressed.connect(_on_join_room_pressed)
-	room_row.add_child(btn_join)
+	join_room_btn = _make_btn("JOIN", false, true)
+	join_room_btn.custom_minimum_size = Vector2(92, 40)
+	join_room_btn.disabled = true
+	join_room_btn.pressed.connect(_on_join_room_pressed)
+	room_row.add_child(join_room_btn)
+
+	room_code_input.text_changed.connect(func(raw: String):
+		var cleaned := raw.replace(" ", "").to_upper()
+		if cleaned != raw:
+			var pos := room_code_input.caret_column
+			room_code_input.text = cleaned
+			room_code_input.caret_column = mini(pos, cleaned.length())
+		join_room_btn.disabled = cleaned.length() < 4
+	)
 
 	var btn_direct := _make_btn("DIRECT CONNECT")
 	btn_direct.pressed.connect(func(): _show_left_view(direct_view))
@@ -707,15 +733,17 @@ func _build_lobby_view(parent: VBoxContainer) -> void:
 	)
 	lobby_view.add_child(copy_code_btn)
 
-	var hint := Label.new()
-	hint.text = "Share this code with your friend. The match starts automatically when they join."
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD
-	hint.add_theme_font_size_override("font_size", 13)
-	hint.add_theme_color_override("font_color", COL_TEXT_MUTED)
-	lobby_view.add_child(hint)
+	lobby_hint_label = Label.new()
+	lobby_hint_label.text = "Share this code with your friend. The match starts automatically when they join."
+	lobby_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lobby_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	lobby_hint_label.add_theme_font_size_override("font_size", 13)
+	lobby_hint_label.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	lobby_view.add_child(lobby_hint_label)
 
 	var btn_cancel := _make_btn("CANCEL", false, true)
 	btn_cancel.pressed.connect(func():
+		is_searching_quick_match = false
 		NetworkManager.disconnect_network()
 		current_room_code = ""
 		status_label.text = ""
@@ -974,6 +1002,7 @@ func _start_bot_practice() -> void:
 	_attach_local_player_hud()
 
 func _on_online_match_ready(_is_online: bool, local_slot: int, _opponent_peer_id: int) -> void:
+	is_searching_quick_match = false
 	if menu_camera:
 		menu_camera.current = false
 	match_manager.start_online_match(arena, local_slot, _sens_to_radians(), player_fov)
@@ -994,8 +1023,11 @@ func _attach_local_player_hud() -> void:
 func _on_quick_match_pressed() -> void:
 	current_room_code = ""
 	online_status_label.text = ""
+	queue_elapsed = 0.0
+	is_searching_quick_match = true
 	lobby_title_label.text = "QUICK MATCH"
-	lobby_code_label.text = "SEARCHING..."
+	lobby_code_label.text = "0:00"
+	lobby_hint_label.text = "Searching for an opponent..."
 	copy_code_btn.visible = false
 	_show_left_view(lobby_view)
 	NetworkManager.connect_to_server(NetworkManager.server_url, func():
@@ -1004,9 +1036,11 @@ func _on_quick_match_pressed() -> void:
 
 func _on_create_room_pressed() -> void:
 	current_room_code = ""
+	is_searching_quick_match = false
 	online_status_label.text = ""
 	lobby_title_label.text = "CREATING LOBBY..."
 	lobby_code_label.text = "..."
+	lobby_hint_label.text = "Connecting to server..."
 	copy_code_btn.visible = false
 	_show_left_view(lobby_view)
 	NetworkManager.connect_to_server(NetworkManager.server_url, func():
@@ -1018,9 +1052,11 @@ func _on_join_room_pressed() -> void:
 	if code.length() != 4:
 		online_status_label.text = "Enter a 4-letter room code."
 		return
+	is_searching_quick_match = false
 	online_status_label.text = ""
 	lobby_title_label.text = "JOINING ROOM %s" % code
 	lobby_code_label.text = code
+	lobby_hint_label.text = "Connecting to your friend's lobby..."
 	copy_code_btn.visible = false
 	_show_left_view(lobby_view)
 	NetworkManager.connect_to_server(NetworkManager.server_url, func():
@@ -1029,8 +1065,10 @@ func _on_join_room_pressed() -> void:
 
 func _on_room_code_created(code: String) -> void:
 	current_room_code = code
+	is_searching_quick_match = false
 	lobby_title_label.text = "PRIVATE LOBBY"
 	lobby_code_label.text = "%s %s %s %s" % [code[0], code[1], code[2], code[3]]
+	lobby_hint_label.text = "Share this code with your friend. The match starts automatically when they join."
 	copy_code_btn.text = "COPY ROOM CODE"
 	copy_code_btn.visible = true
 	DiscordRPC.set_private_lobby(code)
