@@ -13,5 +13,6 @@ Project 1v1 uses open-source 3D models and textures from the following creators:
   - `City Kit - Industrial` (shipping containers, fuel tanks, industrial structures)
   - `Car Kit` (spaceport utility carts & automated cargo tram)
   - `Blaster Kit` (3D sci-fi weapon viewmodels)
+  - `Animated Characters Bundle` (astro helmet & backpack character gear)
 
 No endorsement by Kenney is implied. All code in this repository is licensed under the MIT License (see `LICENSE`).

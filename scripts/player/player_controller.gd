@@ -30,6 +30,12 @@ const SLIDE_DURATION: float = 0.65
 const JUMP_VELOCITY: float = 5.7
 const GRAVITY: float = 15.8
 
+const ACT_SLIDE: int = 1
+const ACT_CROUCH: int = 2
+const ACT_ADS: int = 4
+const ACT_RELOAD: int = 8
+const ACT_SPRINT: int = 16
+
 const STAND_CAM_Y: float = 1.56
 const CROUCH_CAM_Y: float = 1.02
 const SLIDE_CAM_Y: float = 0.88
@@ -80,11 +86,16 @@ var spawn_protection_timer: float = 0.0
 # Remote interpolation & throttled delta sync (~25Hz)
 var remote_target_pos: Vector3 = Vector3.ZERO
 var remote_target_yaw: float = 0.0
+var remote_target_pitch: float = 0.0
+var remote_action_flags: int = 0
 var net_send_accum: float = 0.0
 var last_sent_pos: Vector3 = Vector3(9999.0, 9999.0, 9999.0)
 var last_sent_yaw: float = 999.0
 var last_sent_head_x: float = 999.0
-var last_sent_sliding: bool = false
+var last_sent_flags: int = -1
+var stride_phase: float = 0.0
+var last_world_pos: Vector3 = Vector3.ZERO
+var is_sprinting_now: bool = false
 
 # Health & Shield
 var shield: float = 100.0
@@ -141,6 +152,13 @@ var weapon_pivot: Node3D
 var muzzle_flash_mesh: MeshInstance3D
 var muzzle_light: OmniLight3D
 var character_visuals: Node3D
+var rig_pelvis: Node3D
+var rig_torso: Node3D
+var rig_head: Node3D
+var rig_left_leg: Node3D
+var rig_right_leg: Node3D
+var rig_weapon_arm: Node3D
+var world_weapon_holder: Node3D
 var shield_aura_mesh: MeshInstance3D
 var body_collision: CollisionShape3D
 
@@ -183,7 +201,7 @@ func _build_character_nodes() -> void:
 	add_child(body_collision)
 
 	character_visuals = Node3D.new()
-	character_visuals.visible = not is_local
+	character_visuals.visible = true
 	add_child(character_visuals)
 	_rebuild_opponent_visuals()
 
@@ -223,36 +241,97 @@ func _rebuild_opponent_visuals() -> void:
 		c.queue_free()
 
 	var armor_col := _get_armor_color()
-	var dark_mat := StandardMaterial3D.new()
-	dark_mat.albedo_color = Color(0.14, 0.16, 0.20)
-	dark_mat.roughness = 0.65
+	var undersuit_mat := StandardMaterial3D.new()
+	undersuit_mat.albedo_color = Color(0.11, 0.13, 0.17)
+	undersuit_mat.roughness = 0.72
+	undersuit_mat.metallic = 0.15
 
 	var armor_mat := StandardMaterial3D.new()
 	armor_mat.albedo_color = armor_col
-	armor_mat.roughness = 0.35
-	armor_mat.metallic = 0.35
+	armor_mat.roughness = 0.30
+	armor_mat.metallic = 0.42
+
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.22, 0.26, 0.32)
+	trim_mat.roughness = 0.36
+	trim_mat.metallic = 0.65
 
 	var visor_mat := StandardMaterial3D.new()
-	visor_mat.albedo_color = Color(1.0, 0.82, 0.22)
+	visor_mat.albedo_color = Color(1.0, 0.84, 0.24)
 	visor_mat.emission_enabled = true
-	visor_mat.emission = Color(1.0, 0.75, 0.15)
-	visor_mat.emission_energy_multiplier = 1.6
+	visor_mat.emission = Color(1.0, 0.76, 0.16)
+	visor_mat.emission_energy_multiplier = 1.8
 
-	# Legs
-	_add_part(character_visuals, Vector3(-0.14, 0.42, 0), Vector3(0.18, 0.82, 0.2), dark_mat)
-	_add_part(character_visuals, Vector3(0.14, 0.42, 0), Vector3(0.18, 0.82, 0.2), dark_mat)
-	# Armored torso
-	_add_part(character_visuals, Vector3(0, 1.05, 0), Vector3(0.52, 0.58, 0.30), armor_mat)
-	# Shoulder pads
-	_add_part(character_visuals, Vector3(-0.34, 1.24, 0), Vector3(0.18, 0.22, 0.26), armor_mat)
-	_add_part(character_visuals, Vector3(0.34, 1.24, 0), Vector3(0.18, 0.22, 0.26), armor_mat)
-	# Helmet & glowing visor
-	_add_part(character_visuals, Vector3(0, 1.56, 0), Vector3(0.32, 0.34, 0.34), armor_mat)
-	_add_part(character_visuals, Vector3(0, 1.57, -0.15), Vector3(0.26, 0.13, 0.08), visor_mat)
-	# Held rifle silhouette
-	_add_part(character_visuals, Vector3(0.24, 1.12, -0.34), Vector3(0.08, 0.11, 0.58), dark_mat)
+	# Articulated Pelvis Pivot (y = 0.90 standing)
+	rig_pelvis = Node3D.new()
+	rig_pelvis.position = Vector3(0.0, 0.90, 0.0)
+	character_visuals.add_child(rig_pelvis)
+	_add_part(rig_pelvis, Vector3(0, 0.0, 0), Vector3(0.38, 0.16, 0.24), trim_mat)
 
-	# Translucent shield energy aura
+	# Left & Right Articulated Legs (visible even for local player when looking down!)
+	rig_left_leg = Node3D.new()
+	rig_left_leg.position = Vector3(-0.13, -0.05, 0.0)
+	rig_pelvis.add_child(rig_left_leg)
+	_build_leg_limb(rig_left_leg, undersuit_mat, armor_mat, trim_mat)
+
+	rig_right_leg = Node3D.new()
+	rig_right_leg.position = Vector3(0.13, -0.05, 0.0)
+	rig_pelvis.add_child(rig_right_leg)
+	_build_leg_limb(rig_right_leg, undersuit_mat, armor_mat, trim_mat)
+
+	# Articulated Torso Pivot
+	rig_torso = Node3D.new()
+	rig_torso.position = Vector3(0.0, 0.08, 0.0)
+	rig_pelvis.add_child(rig_torso)
+	# Tactical armored chest + abdominal core + shoulder pauldrons
+	_add_part(rig_torso, Vector3(0, 0.16, 0), Vector3(0.36, 0.26, 0.22), undersuit_mat)
+	_add_part(rig_torso, Vector3(0, 0.36, -0.01), Vector3(0.46, 0.32, 0.28), armor_mat)
+	_add_part(rig_torso, Vector3(0, 0.38, -0.15), Vector3(0.14, 0.10, 0.04), visor_mat)
+	_add_part(rig_torso, Vector3(-0.30, 0.44, 0), Vector3(0.16, 0.18, 0.24), armor_mat)
+	_add_part(rig_torso, Vector3(0.30, 0.44, 0), Vector3(0.16, 0.18, 0.24), armor_mat)
+
+	# Kenney Astro Backpack on back (hidden for local to keep camera clean)
+	var bp_path := "res://assets/kenney/characters/astro-backpack.glb"
+	if not is_local and ResourceLoader.exists(bp_path):
+		var bp_sc: PackedScene = load(bp_path)
+		if bp_sc:
+			var bp := bp_sc.instantiate()
+			bp.position = Vector3(0.0, 0.32, 0.18)
+			bp.scale = Vector3(0.72, 0.72, 0.72)
+			rig_torso.add_child(bp)
+
+	# Articulated Head Pivot (hidden for local camera!)
+	rig_head = Node3D.new()
+	rig_head.position = Vector3(0.0, 0.56, 0.0)
+	rig_head.visible = not is_local
+	rig_torso.add_child(rig_head)
+	var helm_path := "res://assets/kenney/characters/astro-helmet.glb"
+	if ResourceLoader.exists(helm_path):
+		var h_sc: PackedScene = load(helm_path)
+		if h_sc:
+			var h_inst := h_sc.instantiate()
+			h_inst.position = Vector3(0.0, 0.02, 0.0)
+			h_inst.scale = Vector3(0.68, 0.68, 0.68)
+			h_inst.rotation_degrees.y = 180.0
+			rig_head.add_child(h_inst)
+	# Inner helmet dome + glowing tactical visor
+	_add_part(rig_head, Vector3(0, 0.14, 0), Vector3(0.28, 0.28, 0.28), armor_mat)
+	_add_part(rig_head, Vector3(0, 0.15, -0.13), Vector3(0.24, 0.11, 0.06), visor_mat)
+
+	# Articulated Weapon & Arms Pivot (hidden for local camera, animated for ADS/Reload/Pitch!)
+	rig_weapon_arm = Node3D.new()
+	rig_weapon_arm.position = Vector3(0.22, 0.34, -0.12)
+	rig_weapon_arm.visible = not is_local
+	rig_torso.add_child(rig_weapon_arm)
+	_add_cyl(rig_weapon_arm, Vector3(0.06, -0.05, 0.08), 0.055, 0.34, undersuit_mat, Vector3(82.0, 12.0, 0.0))
+	_add_cyl(rig_weapon_arm, Vector3(-0.24, -0.06, -0.06), 0.052, 0.38, undersuit_mat, Vector3(80.0, -34.0, 0.0))
+
+	world_weapon_holder = Node3D.new()
+	world_weapon_holder.position = Vector3(0.0, 0.02, -0.22)
+	rig_weapon_arm.add_child(world_weapon_holder)
+	_rebuild_world_weapon()
+
+	# Translucent shield energy aura (for non-local players)
 	shield_aura_mesh = MeshInstance3D.new()
 	var cap_m := CapsuleMesh.new()
 	cap_m.radius = 0.44
@@ -266,8 +345,33 @@ func _rebuild_opponent_visuals() -> void:
 	smat.emission = Color(0.22, 0.78, 1.0)
 	smat.emission_energy_multiplier = 0.9
 	shield_aura_mesh.material_override = smat
-	shield_aura_mesh.visible = max_shield_val > 0.0 and shield > 1.0
+	shield_aura_mesh.visible = (not is_local) and max_shield_val > 0.0 and shield > 1.0
 	character_visuals.add_child(shield_aura_mesh)
+
+func _build_leg_limb(parent: Node3D, undersuit: Material, armor: Material, trim: Material) -> void:
+	# Thigh, knee guard, armored shin, and tactical boot
+	_add_cyl(parent, Vector3(0, -0.22, 0), 0.085, 0.40, undersuit, Vector3.ZERO)
+	_add_part(parent, Vector3(0, -0.40, -0.05), Vector3(0.14, 0.13, 0.10), armor)
+	_add_cyl(parent, Vector3(0, -0.60, 0), 0.075, 0.38, armor, Vector3.ZERO)
+	_add_part(parent, Vector3(0, -0.80, -0.04), Vector3(0.15, 0.12, 0.24), trim)
+
+func _rebuild_world_weapon() -> void:
+	if world_weapon_holder == null:
+		return
+	for c in world_weapon_holder.get_children():
+		c.queue_free()
+	var glb_path: String = str(BLASTER_MODELS.get(weapon_id, ""))
+	if not glb_path.is_empty() and ResourceLoader.exists(glb_path):
+		var sc: PackedScene = load(glb_path)
+		if sc:
+			var inst := sc.instantiate()
+			inst.scale = Vector3(0.75, 0.75, 0.75)
+			inst.rotation_degrees = Vector3.ZERO # Faces -Z (FORWARD!)
+			world_weapon_holder.add_child(inst)
+			return
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.18, 0.20, 0.24)
+	_add_part(world_weapon_holder, Vector3(0, 0, -0.15), Vector3(0.08, 0.11, 0.56), mat)
 
 func _add_part(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
@@ -358,7 +462,7 @@ func _rebuild_weapon_viewmodel() -> void:
 					flash_z = -0.44
 			inst.scale = Vector3(scl, scl, scl)
 			inst.position = offset
-			inst.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+			inst.rotation_degrees = Vector3.ZERO # Faces -Z (FORWARD away from player!)
 			weapon_pivot.add_child(inst)
 			muzzle_flash_mesh.position = Vector3(0.0, 0.02, flash_z)
 			return
@@ -379,7 +483,7 @@ func setup_player(p_id: int, p_slot: int, p_team: int, p_name: String, p_local: 
 	is_remote_networked = p_remote
 	bot_difficulty = p_bot_diff
 	if character_visuals:
-		character_visuals.visible = not is_local
+		character_visuals.visible = true
 		_rebuild_opponent_visuals()
 	if camera:
 		camera.current = is_local
@@ -415,12 +519,12 @@ func reset_for_round(spawn_xf: Transform3D, new_weapon_id: String, protection_s:
 	if body_collision:
 		body_collision.disabled = false
 	if character_visuals:
-		character_visuals.visible = not is_local
+		character_visuals.visible = true
 	if head:
 		head.rotation = Vector3.ZERO
 		head.position.y = STAND_CAM_Y
 	if shield_aura_mesh:
-		shield_aura_mesh.visible = max_shield_val > 0.0
+		shield_aura_mesh.visible = (not is_local) and max_shield_val > 0.0
 	equip_weapon(new_weapon_id)
 	_emit_stats()
 
@@ -451,6 +555,7 @@ func equip_weapon(new_weapon_id: String) -> void:
 	fire_cooldown = 0.0
 	burst_remaining = 0
 	_rebuild_weapon_viewmodel()
+	_rebuild_world_weapon()
 	if weapon_pivot:
 		weapon_pivot.visible = is_local and alive
 	_emit_stats()
@@ -485,34 +590,108 @@ func _physics_process(delta: float) -> void:
 			net_send_accum += delta
 			if net_send_accum >= 0.04:
 				net_send_accum = 0.0
-				var sliding_now := slide_timer > 0.0
+				var flags := _pack_action_flags()
 				var moved := global_position.distance_squared_to(last_sent_pos) > 0.00025
 				var turned := absf(rotation.y - last_sent_yaw) > 0.015 or absf(head.rotation.x - last_sent_head_x) > 0.015
-				if moved or turned or sliding_now != last_sent_sliding:
+				if moved or turned or flags != last_sent_flags:
 					last_sent_pos = global_position
 					last_sent_yaw = rotation.y
 					last_sent_head_x = head.rotation.x
-					last_sent_sliding = sliding_now
-					NetworkManager.send_player_state(global_position, rotation.y, head.rotation.x, sliding_now)
+					last_sent_flags = flags
+					NetworkManager.send_player_state(global_position, rotation.y, head.rotation.x, flags)
 	elif is_bot:
 		_process_bot_ai(delta)
 		if NetworkManager.is_online_match and NetworkManager.is_room_host():
 			net_send_accum += delta
 			if net_send_accum >= 0.05:
 				net_send_accum = 0.0
+				var bflags := _pack_action_flags()
 				var moved := global_position.distance_squared_to(last_sent_pos) > 0.0004
 				var turned := absf(rotation.y - last_sent_yaw) > 0.02
-				if moved or turned:
+				if moved or turned or bflags != last_sent_flags:
 					last_sent_pos = global_position
 					last_sent_yaw = rotation.y
-					NetworkManager.send_actor_state(player_id, global_position, rotation.y, 0.0, false)
+					last_sent_flags = bflags
+					NetworkManager.send_actor_state(player_id, global_position, rotation.y, 0.0, bflags)
 	elif is_remote_networked:
 		global_position = global_position.lerp(remote_target_pos, clampf(delta * 18.0, 0.0, 1.0))
 		rotation.y = lerp_angle(rotation.y, remote_target_yaw, clampf(delta * 18.0, 0.0, 1.0))
 
-func apply_remote_state(pos: Vector3, rot_y: float, _head_x: float, _sliding: bool) -> void:
+	_animate_character_rig(delta)
+
+func _pack_action_flags() -> int:
+	var f := 0
+	if slide_timer > 0.0: f |= ACT_SLIDE
+	if is_crouching: f |= ACT_CROUCH
+	if is_ads: f |= ACT_ADS
+	if is_reloading: f |= ACT_RELOAD
+	if is_sprinting_now: f |= ACT_SPRINT
+	return f
+
+func apply_remote_state(pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
 	remote_target_pos = pos
 	remote_target_yaw = rot_y
+	remote_target_pitch = head_x
+	remote_action_flags = action_flags
+
+func _animate_character_rig(delta: float) -> void:
+	if rig_pelvis == null:
+		return
+	var sliding := (slide_timer > 0.0) if not is_remote_networked else ((remote_action_flags & ACT_SLIDE) != 0)
+	var crouching := is_crouching if not is_remote_networked else ((remote_action_flags & ACT_CROUCH) != 0)
+	var ads_now := is_ads if not is_remote_networked else ((remote_action_flags & ACT_ADS) != 0)
+	var reloading_now := is_reloading if not is_remote_networked else ((remote_action_flags & ACT_RELOAD) != 0)
+	var sprinting := is_sprinting_now if not is_remote_networked else ((remote_action_flags & ACT_SPRINT) != 0)
+	var pitch := (head.rotation.x if head else 0.0) if not is_remote_networked else remote_target_pitch
+
+	var disp := global_position - last_world_pos
+	last_world_pos = global_position
+	var flat_spd := Vector2(disp.x, disp.z).length() / maxf(0.001, delta)
+	if not is_remote_networked:
+		flat_spd = Vector2(velocity.x, velocity.z).length()
+
+	if flat_spd > 0.4 and not sliding:
+		stride_phase += delta * clampf(flat_spd * 1.45, 3.0, 14.0)
+	else:
+		stride_phase = lerpf(stride_phase, 0.0, clampf(delta * 8.0, 0.0, 1.0))
+
+	var t_lerp := clampf(delta * 14.0, 0.0, 1.0)
+	# Pelvis height & torso posture
+	var target_pelvis_y := 0.36 if sliding else (0.62 if crouching else 0.90)
+	var target_torso_x := deg_to_rad(-38.0) if sliding else (deg_to_rad(14.0) if (crouching or sprinting) else 0.0)
+	rig_pelvis.position.y = lerpf(rig_pelvis.position.y, target_pelvis_y, t_lerp)
+	rig_torso.rotation.x = lerpf(rig_torso.rotation.x, target_torso_x, t_lerp)
+
+	# Leg stride / slide / crouch pose
+	var l_rot_x := 0.0
+	var r_rot_x := 0.0
+	if sliding:
+		l_rot_x = deg_to_rad(64.0)
+		r_rot_x = deg_to_rad(-42.0)
+	elif crouching:
+		var amp := 0.35 if flat_spd > 0.4 else 0.0
+		l_rot_x = deg_to_rad(28.0) + sin(stride_phase) * amp
+		r_rot_x = deg_to_rad(28.0) - sin(stride_phase) * amp
+	else:
+		var amp := clampf(flat_spd / 9.5, 0.0, 1.0) * 0.68
+		l_rot_x = sin(stride_phase) * amp
+		r_rot_x = -sin(stride_phase) * amp
+	rig_left_leg.rotation.x = lerpf(rig_left_leg.rotation.x, l_rot_x, t_lerp)
+	rig_right_leg.rotation.x = lerpf(rig_right_leg.rotation.x, r_rot_x, t_lerp)
+
+	# Head pitch & Weapon Arm ADS / Reload pose (visible to other players!)
+	if rig_head:
+		rig_head.rotation.x = lerpf(rig_head.rotation.x, clampf(pitch * 0.75, -0.7, 0.7), t_lerp)
+	if rig_weapon_arm:
+		var target_arm_pos := Vector3(0.08, 0.44, -0.18) if ads_now else Vector3(0.22, 0.34, -0.12)
+		var target_arm_rot := Vector3(clampf(pitch, -0.8, 0.8), 0.0, 0.0)
+		if reloading_now:
+			target_arm_pos = Vector3(0.10, 0.24, -0.16)
+			target_arm_rot = Vector3(-0.62, 0.28, 0.55)
+		elif sprinting and not ads_now:
+			target_arm_rot = Vector3(-0.22, -0.35, 0.15)
+		rig_weapon_arm.position = rig_weapon_arm.position.lerp(target_arm_pos, t_lerp)
+		rig_weapon_arm.rotation = rig_weapon_arm.rotation.lerp(target_arm_rot, t_lerp)
 
 func play_remote_shot(from_pos: Vector3, to_pos: Vector3, w_id: String) -> void:
 	_spawn_tracer(from_pos, to_pos)
@@ -691,6 +870,7 @@ func _process_local_movement(delta: float) -> void:
 	var wish_dir := (transform.basis * Vector3(input_vec.x, 0.0, input_vec.y)).normalized()
 
 	var sprinting := Input.is_action_pressed("sprint") and input_vec.y < -0.1 and not is_ads
+	is_sprinting_now = sprinting and is_on_floor() and slide_timer <= 0.0 and not is_crouching
 	var move_mult := float(weapon_def.get("move_speed_mult", 1.0)) * move_speed_mult_val
 
 	if slide_enabled_val and Input.is_action_just_pressed("crouch_slide") and is_on_floor() and sprinting and slide_timer <= 0.0:

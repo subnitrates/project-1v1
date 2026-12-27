@@ -13,7 +13,7 @@ signal room_peer_left(peer_id: int, room_data: Dictionary)
 signal connection_failed(reason: String)
 
 # Real-time N-player match relay signals
-signal remote_state_received(peer_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool)
+signal remote_state_received(peer_id: int, pos: Vector3, rot_y: float, head_x: float, action_flags: int)
 signal remote_shot_received(peer_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id: String)
 signal remote_hit_received(attacker_peer_id: int, target_id: int, damage: float, was_headshot: bool)
 signal remote_eliminated_received(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String)
@@ -146,13 +146,13 @@ func request_return_to_lobby() -> void:
 
 # --- Client -> Server Gameplay Relay Helpers ---
 
-func send_player_state(pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+func send_player_state(pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
-		rpc_id(1, "_server_relay_state", pos, rot_y, head_x, sliding)
+		rpc_id(1, "_server_relay_state", pos, rot_y, head_x, action_flags)
 
-func send_actor_state(actor_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+func send_actor_state(actor_id: int, pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
-		rpc_id(1, "_server_relay_actor_state", actor_id, pos, rot_y, head_x, sliding)
+		rpc_id(1, "_server_relay_actor_state", actor_id, pos, rot_y, head_x, action_flags)
 
 func send_shot(from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
@@ -441,20 +441,20 @@ func _get_room_peers_except(sender: int) -> Array[int]:
 	return result
 
 @rpc("any_peer", "unreliable_ordered")
-func _server_relay_state(pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+func _server_relay_state(pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	for pid in _get_room_peers_except(sender):
-		rpc_id(pid, "_client_remote_state", sender, pos, rot_y, head_x, sliding)
+		rpc_id(pid, "_client_remote_state", sender, pos, rot_y, head_x, action_flags)
 
 @rpc("any_peer", "unreliable_ordered")
-func _server_relay_actor_state(actor_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+func _server_relay_actor_state(actor_id: int, pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	for pid in _get_room_peers_except(sender):
-		rpc_id(pid, "_client_remote_state", actor_id, pos, rot_y, head_x, sliding)
+		rpc_id(pid, "_client_remote_state", actor_id, pos, rot_y, head_x, action_flags)
 
 @rpc("any_peer", "reliable")
 func _server_relay_shot(from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
@@ -567,8 +567,8 @@ func _client_room_peer_left(peer_id: int, room_data: Dictionary) -> void:
 	room_peer_left.emit(peer_id, room_data)
 
 @rpc("authority", "unreliable_ordered")
-func _client_remote_state(peer_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
-	remote_state_received.emit(peer_id, pos, rot_y, head_x, sliding)
+func _client_remote_state(peer_id: int, pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
+	remote_state_received.emit(peer_id, pos, rot_y, head_x, action_flags)
 
 @rpc("authority", "reliable")
 func _client_remote_shot(peer_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:

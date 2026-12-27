@@ -207,6 +207,8 @@ func stop_match() -> void:
 		arena.set_overtime_active(false)
 		if arena.has_method("reset_all_toys"):
 			arena.reset_all_toys()
+		if arena.has_method("set_spawn_set"):
+			arena.set_spawn_set((round_number - 1) % 3)
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 	_clear_players()
 
@@ -266,6 +268,8 @@ func _start_next_round() -> void:
 		arena.set_overtime_active(false)
 		if arena.has_method("reset_all_toys"):
 			arena.reset_all_toys()
+		if arena.has_method("set_spawn_set"):
+			arena.set_spawn_set((round_number - 1) % 3)
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 
 	# Deterministic opening spawns for 1v1 Duel; dynamic for 3+ players
@@ -316,6 +320,8 @@ func _start_next_round() -> void:
 
 func _start_respawn_match() -> void:
 	round_number = 1
+	if arena and arena.has_method("set_spawn_set"):
+		arena.set_spawn_set(randi() % 3)
 	phase = Phase.ACTIVE
 	phase_timer = config.time_limit_s
 	current_banner = "%s  |  FIRST TO %d" % [config.preset_name.to_upper(), config.score_limit]
@@ -627,6 +633,8 @@ func _enter_round_end(local_won: bool, reason: String) -> void:
 		arena.set_overtime_active(false)
 		if arena.has_method("reset_all_toys"):
 			arena.reset_all_toys()
+		if arena.has_method("set_spawn_set"):
+			arena.set_spawn_set((round_number - 1) % 3)
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 	_emit_state()
 
@@ -669,6 +677,8 @@ func _finish_respawn_match() -> void:
 		arena.set_overtime_active(false)
 		if arena.has_method("reset_all_toys"):
 			arena.reset_all_toys()
+		if arena.has_method("set_spawn_set"):
+			arena.set_spawn_set((round_number - 1) % 3)
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 
 	var rows := _build_scoreboard_rows()
@@ -698,10 +708,10 @@ func _finish_respawn_match() -> void:
 
 # --- REMOTE NETWORK HANDLERS ---
 
-func _on_remote_state(peer_id: int, pos: Vector3, rot_y: float, head_x: float, sliding: bool) -> void:
+func _on_remote_state(peer_id: int, pos: Vector3, rot_y: float, head_x: float, action_flags: int) -> void:
 	var rem = players_by_id.get(peer_id, null)
 	if rem and rem.is_remote_networked:
-		rem.apply_remote_state(pos, rot_y, head_x, sliding)
+		rem.apply_remote_state(pos, rot_y, head_x, action_flags)
 
 func _on_remote_shot(peer_id: int, from_pos: Vector3, to_pos: Vector3, weapon_id: String) -> void:
 	var rem = players_by_id.get(peer_id, null)

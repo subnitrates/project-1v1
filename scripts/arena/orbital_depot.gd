@@ -28,6 +28,7 @@ const SLICE_IDS: Array[String] = [
 
 var current_map_id: String = "full_depot"
 var active_slice_id: String = "full_depot"
+var active_spawn_set: int = 0
 var is_menu_camera_mode: bool = true
 
 var sun_light: DirectionalLight3D
@@ -105,9 +106,11 @@ func _discover_scene_nodes() -> void:
 						sl_arr.append(str(s))
 				if sl_arr.is_empty():
 					sl_arr.assign(["full_depot"])
+				var s_set: int = int(child.get("spawn_set")) if child.get("spawn_set") != null else 0
 				all_spawn_points.append({
 					"transform": child.global_transform,
 					"tag": tag,
+					"spawn_set": s_set,
 					"slices": sl_arr
 				})
 
@@ -177,6 +180,10 @@ func get_menu_camera_focus() -> Dictionary:
 		_:
 			return {"center": Vector3(0.0, 4.0, -4.0), "radius": 48.0, "height": 23.0}
 
+func set_spawn_set(idx: int) -> void:
+	active_spawn_set = idx % 3
+	_refresh_active_spawns()
+
 func apply_slice(slice_id: String) -> void:
 	active_slice_id = slice_id if slice_id in SLICE_IDS and slice_id != "auto" else "full_depot"
 
@@ -186,11 +193,7 @@ func apply_slice(slice_id: String) -> void:
 		grp.visible = active
 		_set_collisions_enabled(grp, active)
 
-	spawn_points.clear()
-	for sp in all_spawn_points:
-		var slices: Array = sp["slices"]
-		if active_slice_id in slices:
-			spawn_points.append(sp)
+	_refresh_active_spawns()
 
 	hill_positions.clear()
 	for hp in all_hill_positions:
@@ -199,6 +202,17 @@ func apply_slice(slice_id: String) -> void:
 			hill_positions.append(hp["pos"])
 
 	set_overtime_active(false)
+
+func _refresh_active_spawns() -> void:
+	var set_matches: Array[Dictionary] = []
+	var all_matches: Array[Dictionary] = []
+	for sp in all_spawn_points:
+		var slices: Array = sp["slices"]
+		if active_slice_id in slices:
+			all_matches.append(sp)
+			if int(sp.get("spawn_set", 0)) == active_spawn_set:
+				set_matches.append(sp)
+	spawn_points = set_matches if set_matches.size() >= 2 else all_matches
 
 func _set_collisions_enabled(node: Node, enabled: bool) -> void:
 	if node is CollisionShape3D:
