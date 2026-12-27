@@ -1258,7 +1258,7 @@ func _process_bot_ai(delta: float) -> void:
 	query.exclude = [get_rid()]
 	var hit := space.intersect_ray(query)
 
-	var has_los := (not hit.is_empty() and hit["collider"] == target)
+	var has_los: bool = (not hit.is_empty() and hit["collider"] == target)
 	# Sweaty bots visibly ADS when engaging with LOS (and not reloading/sliding)
 	is_ads = has_los and not is_reloading and slide_timer <= 0.0 and (bot_difficulty == 2 or (bot_difficulty == 1 and dist > 12.0))
 
