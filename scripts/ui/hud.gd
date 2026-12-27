@@ -137,6 +137,8 @@ var banner_label: Label
 var weapon_label: Label
 var ammo_label: Label
 var reload_badge: Label
+var interact_chip: PanelContainer
+var interact_label: Label
 var ot_container: VBoxContainer
 var ot_label: Label
 var ot_bar: ProgressBar
@@ -333,6 +335,36 @@ func _build_hud() -> void:
 	_style_shadow_label(banner_label, 28, Color(0.98, 0.96, 0.88))
 	add_child(banner_label)
 
+	# Interact prompt chip beneath crosshair ([E] Drive Cart / Ride Zipline)
+	var ip_center := CenterContainer.new()
+	ip_center.set_anchors_preset(Control.PRESET_CENTER)
+	ip_center.offset_left = -180
+	ip_center.offset_right = 180
+	ip_center.offset_top = 48
+	ip_center.offset_bottom = 86
+	ip_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(ip_center)
+
+	interact_chip = PanelContainer.new()
+	interact_chip.visible = false
+	var ips := StyleBoxFlat.new()
+	ips.bg_color = Color(0.05, 0.07, 0.11, 0.84)
+	ips.border_color = COL_TEAM_A
+	ips.set_border_width_all(1)
+	ips.set_corner_radius_all(5)
+	ips.content_margin_left = 12
+	ips.content_margin_right = 12
+	ips.content_margin_top = 5
+	ips.content_margin_bottom = 5
+	interact_chip.add_theme_stylebox_override("panel", ips)
+	ip_center.add_child(interact_chip)
+
+	interact_label = Label.new()
+	interact_label.text = ""
+	interact_label.add_theme_font_size_override("font_size", 13)
+	interact_label.add_theme_color_override("font_color", Color.WHITE)
+	interact_chip.add_child(interact_label)
+
 	# Bottom-left Vitals card (thick bars + numeric readouts)
 	vitals = VitalsCanvas.new()
 	vitals.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -506,6 +538,11 @@ func set_fps_visible(enabled: bool) -> void:
 	show_fps_counter = enabled
 	if fps_chip:
 		fps_chip.visible = enabled
+
+func set_interact_prompt(txt: String) -> void:
+	if interact_chip and interact_label:
+		interact_label.text = txt
+		interact_chip.visible = not txt.is_empty()
 
 func clear_killfeed() -> void:
 	match_elapsed_ui = 0.0

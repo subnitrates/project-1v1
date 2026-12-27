@@ -12,6 +12,15 @@ signal died(victim_id: int, killer_id: int, was_headshot: bool, weapon_id: Strin
 signal hit_confirmed(was_headshot: bool, shield_broken: bool, damage: float)
 signal took_damage(amount: float, shield_broken: bool)
 signal stats_changed(shield: float, max_shield: float, health: float, max_health: float, ammo: int, max_ammo: int, reloading: bool, weapon_name: String, is_scoped_ads: bool, crosshair_spread: float)
+signal interact_prompt_changed(prompt: String)
+
+const BLASTER_MODELS: Dictionary = {
+	"assault_rifle": "res://assets/kenney/blasters/blaster-g.glb",
+	"battle_rifle": "res://assets/kenney/blasters/blaster-k.glb",
+	"sniper": "res://assets/kenney/blasters/blaster-m.glb",
+	"hand_cannon": "res://assets/kenney/blasters/blaster-b.glb",
+	"smg": "res://assets/kenney/blasters/blaster-e.glb"
+}
 
 const WALK_SPEED: float = 7.4
 const CROUCH_SPEED: float = 4.2
@@ -88,6 +97,14 @@ var slide_timer: float = 0.0
 var slide_dir: Vector3 = Vector3.ZERO
 var is_crouching: bool = false
 var is_ads: bool = false
+var is_wallrunning: bool = false
+var wallrun_normal: Vector3 = Vector3.ZERO
+var wallrun_tilt: float = 0.0
+var is_ziplining: bool = false
+var zip_target: Vector3 = Vector3.ZERO
+var zip_speed: float = 20.0
+var active_cart: Node3D = null
+var last_interact_prompt: String = ""
 var bob_time: float = 0.0
 var step_timer: float = 0.0
 var sway_offset: Vector2 = Vector2.ZERO
@@ -312,85 +329,45 @@ func _rebuild_weapon_viewmodel() -> void:
 		if c != muzzle_flash_mesh and c != muzzle_light:
 			c.queue_free()
 
+	_add_fp_arms(weapon_id == "hand_cannon")
+
+	var glb_path: String = str(BLASTER_MODELS.get(weapon_id, ""))
+	if not glb_path.is_empty() and ResourceLoader.exists(glb_path):
+		var sc: PackedScene = load(glb_path)
+		if sc:
+			var inst := sc.instantiate()
+			var scl := 0.58
+			var offset := Vector3(0.0, -0.01, -0.10)
+			var flash_z := -0.52
+			match weapon_id:
+				"sniper":
+					scl = 0.68
+					offset = Vector3(0.0, 0.0, -0.14)
+					flash_z = -0.74
+				"battle_rifle":
+					scl = 0.62
+					offset = Vector3(0.0, 0.0, -0.12)
+					flash_z = -0.58
+				"hand_cannon":
+					scl = 0.50
+					offset = Vector3(0.0, 0.01, -0.06)
+					flash_z = -0.32
+				"smg":
+					scl = 0.54
+					offset = Vector3(0.0, 0.0, -0.08)
+					flash_z = -0.44
+			inst.scale = Vector3(scl, scl, scl)
+			inst.position = offset
+			inst.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+			weapon_pivot.add_child(inst)
+			muzzle_flash_mesh.position = Vector3(0.0, 0.02, flash_z)
+			return
+
+	# Fallback simple receiver if asset missing
 	var gun_polymer := StandardMaterial3D.new()
-	gun_polymer.albedo_color = Color(0.13, 0.15, 0.19)
-	gun_polymer.roughness = 0.52
-	gun_polymer.metallic = 0.25
-
-	var gun_steel := StandardMaterial3D.new()
-	gun_steel.albedo_color = Color(0.28, 0.32, 0.38)
-	gun_steel.roughness = 0.30
-	gun_steel.metallic = 0.78
-
-	var optic_lens := StandardMaterial3D.new()
-	optic_lens.albedo_color = Color(0.15, 0.75, 0.95)
-	optic_lens.emission_enabled = true
-	optic_lens.emission = Color(0.15, 0.75, 0.95)
-	optic_lens.emission_energy_multiplier = 1.1
-
-	var accent_col: Color = weapon_def.get("color", Color(0.22, 0.74, 0.97))
-	var accent := StandardMaterial3D.new()
-	accent.albedo_color = accent_col
-	accent.roughness = 0.35
-	accent.metallic = 0.4
-
-	match weapon_id:
-		"sniper":
-			_add_fp_arms(false)
-			_add_part(weapon_pivot, Vector3(0, -0.01, -0.06), Vector3(0.068, 0.095, 0.46), gun_polymer)
-			_add_part(weapon_pivot, Vector3(0, 0.032, -0.08), Vector3(0.052, 0.028, 0.36), gun_steel)
-			_add_cyl(weapon_pivot, Vector3(0, 0.025, -0.50), 0.017, 0.46, gun_steel)
-			_add_cyl(weapon_pivot, Vector3(0, 0.025, -0.74), 0.024, 0.06, gun_polymer)
-			_add_cyl(weapon_pivot, Vector3(0, 0.092, -0.08), 0.020, 0.28, gun_steel)
-			_add_cyl(weapon_pivot, Vector3(0, 0.092, -0.23), 0.028, 0.06, gun_polymer)
-			_add_cyl(weapon_pivot, Vector3(0, 0.092, 0.05), 0.025, 0.05, gun_polymer)
-			_add_part(weapon_pivot, Vector3(0, -0.072, -0.05), Vector3(0.040, 0.095, 0.080), gun_steel)
-			_add_part(weapon_pivot, Vector3(0, 0.005, -0.18), Vector3(0.074, 0.014, 0.22), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.025, -0.78)
-		"battle_rifle":
-			_add_fp_arms(false)
-			_add_part(weapon_pivot, Vector3(0, 0.0, -0.04), Vector3(0.072, 0.105, 0.46), gun_polymer)
-			_add_cyl(weapon_pivot, Vector3(0, 0.02, -0.38), 0.018, 0.28, gun_steel)
-			_add_part(weapon_pivot, Vector3(0, 0.082, -0.04), Vector3(0.038, 0.036, 0.24), gun_steel)
-			_add_cyl(weapon_pivot, Vector3(0, 0.095, -0.04), 0.018, 0.14, gun_polymer)
-			_add_part(weapon_pivot, Vector3(0, 0.095, 0.032), Vector3(0.022, 0.022, 0.01), optic_lens)
-			_add_part(weapon_pivot, Vector3(0, -0.075, 0.11), Vector3(0.044, 0.11, 0.078), gun_steel)
-			_add_part(weapon_pivot, Vector3(0, 0.02, -0.15), Vector3(0.078, 0.016, 0.20), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.02, -0.54)
-		"hand_cannon":
-			_add_fp_arms(true)
-			_add_part(weapon_pivot, Vector3(0, 0.025, -0.09), Vector3(0.048, 0.068, 0.27), gun_steel)
-			_add_part(weapon_pivot, Vector3(0, -0.012, -0.07), Vector3(0.044, 0.032, 0.22), gun_polymer)
-			_add_cyl(weapon_pivot, Vector3(0, 0.028, -0.22), 0.014, 0.06, gun_polymer)
-			var grip := _add_part(weapon_pivot, Vector3(0, -0.062, 0.022), Vector3(0.042, 0.115, 0.072), gun_polymer)
-			grip.rotation_degrees.x = 16.0
-			_add_part(weapon_pivot, Vector3(0, 0.062, -0.20), Vector3(0.012, 0.014, 0.02), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.028, -0.27)
-		"smg":
-			_add_fp_arms(false)
-			_add_part(weapon_pivot, Vector3(0, 0.0, -0.05), Vector3(0.062, 0.088, 0.30), gun_polymer)
-			_add_cyl(weapon_pivot, Vector3(0, 0.012, -0.28), 0.020, 0.18, gun_steel)
-			var smg_mag := _add_part(weapon_pivot, Vector3(0, -0.085, -0.095), Vector3(0.032, 0.145, 0.046), gun_steel)
-			smg_mag.rotation_degrees.x = -12.0
-			_add_part(weapon_pivot, Vector3(0, 0.062, -0.03), Vector3(0.034, 0.032, 0.065), gun_steel)
-			_add_part(weapon_pivot, Vector3(0, 0.062, 0.004), Vector3(0.022, 0.020, 0.008), optic_lens)
-			_add_part(weapon_pivot, Vector3(0, 0.02, -0.10), Vector3(0.068, 0.014, 0.14), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.012, -0.39)
-		_:
-			_add_fp_arms(false)
-			# Tactical Carbine / AR-15V with magazine seated flush into lower receiver magwell
-			_add_part(weapon_pivot, Vector3(0, 0.0, -0.05), Vector3(0.066, 0.095, 0.40), gun_polymer)
-			_add_part(weapon_pivot, Vector3(0, 0.035, -0.08), Vector3(0.052, 0.026, 0.36), gun_steel)
-			_add_cyl(weapon_pivot, Vector3(0, 0.018, -0.36), 0.017, 0.26, gun_steel)
-			_add_cyl(weapon_pivot, Vector3(0, 0.018, -0.49), 0.022, 0.05, gun_polymer)
-			# Magwell collar + seated curved magazine
-			_add_part(weapon_pivot, Vector3(0, -0.042, -0.10), Vector3(0.050, 0.036, 0.074), gun_polymer)
-			var ar_mag := _add_part(weapon_pivot, Vector3(0, -0.082, -0.105), Vector3(0.036, 0.115, 0.058), gun_steel)
-			ar_mag.rotation_degrees.x = -12.0
-			_add_part(weapon_pivot, Vector3(0, 0.068, -0.02), Vector3(0.038, 0.034, 0.08), gun_steel)
-			_add_part(weapon_pivot, Vector3(0, 0.068, 0.022), Vector3(0.024, 0.022, 0.008), optic_lens)
-			_add_part(weapon_pivot, Vector3(0, 0.018, -0.16), Vector3(0.072, 0.014, 0.18), accent)
-			muzzle_flash_mesh.position = Vector3(0, 0.018, -0.53)
+	gun_polymer.albedo_color = Color(0.14, 0.16, 0.20)
+	_add_part(weapon_pivot, Vector3(0, 0.0, -0.08), Vector3(0.07, 0.09, 0.42), gun_polymer)
+	muzzle_flash_mesh.position = Vector3(0, 0.02, -0.48)
 
 func setup_player(p_id: int, p_slot: int, p_team: int, p_name: String, p_local: bool, p_bot: bool, p_bot_diff: int = 1, p_remote: bool = false) -> void:
 	player_id = p_id
@@ -421,7 +398,15 @@ func reset_for_round(spawn_xf: Transform3D, new_weapon_id: String, protection_s:
 	alive = true
 	spawn_protection_timer = protection_s
 	slide_timer = 0.0
+	is_crouching = false
 	is_ads = false
+	is_wallrunning = false
+	is_ziplining = false
+	if active_cart and is_instance_valid(active_cart):
+		active_cart.exit_cart()
+	active_cart = null
+	_set_interact_prompt("")
+	_set_capsule_height(1.76)
 	is_reloading = false
 	burst_remaining = 0
 	recoil_kick_z = 0.0
@@ -443,6 +428,12 @@ func set_eliminated_state() -> void:
 	alive = false
 	is_ads = false
 	is_reloading = false
+	is_ziplining = false
+	is_wallrunning = false
+	if active_cart and is_instance_valid(active_cart):
+		active_cart.exit_cart()
+	active_cart = null
+	_set_interact_prompt("")
 	burst_remaining = 0
 	velocity = Vector3.ZERO
 	if body_collision:
@@ -580,9 +571,115 @@ func _update_weapon_timers(delta: float) -> void:
 	sway_offset = sway_offset.lerp(Vector2.ZERO, clampf(delta * 10.0, 0.0, 1.0))
 	crosshair_bloom = lerpf(crosshair_bloom, 0.0, clampf(delta * 8.0, 0.0, 1.0))
 
+func apply_launch_impulse(launch_vel: Vector3) -> void:
+	if not alive or active_cart != null:
+		return
+	is_ziplining = false
+	slide_timer = 0.0
+	is_crouching = false
+	velocity = launch_vel
+
+func _set_capsule_height(h: float) -> void:
+	if body_collision and body_collision.shape is CapsuleShape3D:
+		var cap: CapsuleShape3D = body_collision.shape
+		if absf(cap.height - h) > 0.02:
+			cap.height = h
+			body_collision.position.y = h * 0.5
+
+func _set_interact_prompt(txt: String) -> void:
+	if is_local and txt != last_interact_prompt:
+		last_interact_prompt = txt
+		interact_prompt_changed.emit(txt)
+
+func _check_interactables() -> void:
+	if frozen or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_set_interact_prompt("")
+		return
+
+	var pressed_e := InputMap.has_action("interact") and Input.is_action_just_pressed("interact")
+
+	if active_cart != null and is_instance_valid(active_cart):
+		_set_interact_prompt("[E] EXIT UTILITY CART")
+		if pressed_e:
+			var exit_pos: Vector3 = active_cart.exit_cart()
+			active_cart = null
+			global_position = exit_pos
+			if body_collision:
+				body_collision.disabled = false
+		return
+
+	if is_ziplining:
+		_set_interact_prompt("[SPACE / E] DROP FROM ZIPLINE")
+		if pressed_e or Input.is_action_just_pressed("jump"):
+			is_ziplining = false
+			velocity.y = maxf(velocity.y, 5.0)
+		return
+
+	# Check nearby Utility Carts
+	for c in get_tree().get_nodes_in_group("utility_carts"):
+		if c.has_method("can_enter") and c.can_enter(global_position):
+			_set_interact_prompt("[E] DRIVE UTILITY CART")
+			if pressed_e:
+				active_cart = c
+				c.enter_cart(self, player_id)
+				if body_collision:
+					body_collision.disabled = true
+				SfxManager.play("round_go", -10.0, 0.85)
+			return
+
+	# Check nearby Ziplines
+	for z in get_tree().get_nodes_in_group("ziplines"):
+		if z.has_method("get_entry_destination"):
+			var info: Dictionary = z.get_entry_destination(global_position + Vector3(0, 1.0, 0))
+			if bool(info.get("valid", false)):
+				_set_interact_prompt("[E] RIDE ZIPLINE")
+				if pressed_e:
+					is_ziplining = true
+					zip_target = info["end"]
+					zip_speed = float(info["speed"])
+					slide_timer = 0.0
+					SfxManager.play("slide", -6.0, 1.3)
+				return
+
+	_set_interact_prompt("")
+
 func _process_local_movement(delta: float) -> void:
+	_check_interactables()
+
+	# Driving Utility Cart
+	if active_cart != null and is_instance_valid(active_cart):
+		global_position = active_cart.get_driver_seat_pos()
+		velocity = Vector3.ZERO
+		return
+
+	# Riding Zipline
+	if is_ziplining:
+		var to_end := zip_target - (global_position + Vector3(0, 1.2, 0))
+		if to_end.length() < 1.2:
+			is_ziplining = false
+			velocity = to_end.normalized() * 6.0 + Vector3(0, 4.0, 0)
+		else:
+			velocity = to_end.normalized() * zip_speed
+			move_and_slide()
+		return
+
+	# Wall-run detection when airborne next to wallrun_surface
+	is_wallrunning = false
+	wallrun_normal = Vector3.ZERO
+	if not is_on_floor() and is_on_wall():
+		for i in range(get_slide_collision_count()):
+			var col := get_slide_collision(i)
+			var obj := col.get_collider()
+			if obj and obj.is_in_group("wallrun_surface"):
+				is_wallrunning = true
+				wallrun_normal = col.get_normal()
+				break
+
 	if not is_on_floor():
-		velocity.y -= GRAVITY * gravity_mult_val * delta
+		var g_scale := 0.25 if is_wallrunning else 1.0
+		velocity.y -= GRAVITY * gravity_mult_val * g_scale * delta
+		if is_wallrunning and velocity.y < -1.2:
+			velocity.y = -1.2
 
 	if frozen or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		velocity.x = move_toward(velocity.x, 0.0, 22.0 * delta)
@@ -610,12 +707,20 @@ func _process_local_movement(delta: float) -> void:
 		velocity.x = slide_dir.x * cur_slide_spd
 		velocity.z = slide_dir.z * cur_slide_spd
 	else:
-		is_crouching = Input.is_action_pressed("crouch_slide") and is_on_floor()
-		var base_spd := CROUCH_SPEED if is_crouching else (SPRINT_SPEED if sprinting else WALK_SPEED)
+		var wants_crouch := Input.is_action_pressed("crouch_slide") and is_on_floor()
+		# Stay crouched if under a low 1.35m vent ceiling
+		if not wants_crouch and is_crouching:
+			var space := get_world_3d().direct_space_state
+			var q := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.8, 0), global_position + Vector3(0, 1.82, 0))
+			q.exclude = [get_rid()]
+			if not space.intersect_ray(q).is_empty():
+				wants_crouch = true
+		is_crouching = wants_crouch
+		var base_spd := CROUCH_SPEED if is_crouching else (SPRINT_SPEED if (sprinting or is_wallrunning) else WALK_SPEED)
 		var target_speed := base_spd * move_mult
 		if is_ads:
 			target_speed *= 0.72
-		var accel := 18.0 if is_on_floor() else 6.5
+		var accel := 18.0 if (is_on_floor() or is_wallrunning) else 6.5
 		if wish_dir.length() > 0.01:
 			velocity.x = move_toward(velocity.x, wish_dir.x * target_speed, accel * delta * 5.0)
 			velocity.z = move_toward(velocity.z, wish_dir.z * target_speed, accel * delta * 5.0)
@@ -623,11 +728,20 @@ func _process_local_movement(delta: float) -> void:
 			velocity.x = move_toward(velocity.x, 0.0, accel * delta * 5.0)
 			velocity.z = move_toward(velocity.z, 0.0, accel * delta * 5.0)
 
-	if Input.is_action_just_pressed("jump") and is_on_floor():
-		velocity.y = JUMP_VELOCITY * jump_mult_val
-		slide_timer = 0.0
-		is_crouching = false
-		SfxManager.play("jump", -11.0)
+	# Adjust collision capsule height for slide-only low vents
+	_set_capsule_height(1.05 if (slide_timer > 0.0 or is_crouching) else 1.76)
+
+	if Input.is_action_just_pressed("jump"):
+		if is_on_floor():
+			velocity.y = JUMP_VELOCITY * jump_mult_val
+			slide_timer = 0.0
+			is_crouching = false
+			SfxManager.play("jump", -11.0)
+		elif is_wallrunning:
+			# Crisp Wall-Hop away from the wall-run panel!
+			velocity = wallrun_normal * 8.5 + (-transform.basis.z * 4.5) + Vector3(0.0, JUMP_VELOCITY * jump_mult_val * 1.12, 0.0)
+			is_wallrunning = false
+			SfxManager.play("jump", -9.0, 1.2)
 
 	move_and_slide()
 
@@ -671,6 +785,9 @@ func _update_camera_and_viewmodel(delta: float) -> void:
 	head.position.y = lerpf(head.position.y, target_cam_y, clampf(delta * 15.0, 0.0, 1.0))
 
 	var target_roll := deg_to_rad(-5.5) if slide_timer > 0.0 else 0.0
+	if is_wallrunning:
+		var side := transform.basis.x.dot(wallrun_normal)
+		target_roll = deg_to_rad(10.0 * (-1.0 if side > 0.0 else 1.0))
 	camera.rotation.z = lerpf(camera.rotation.z, target_roll, clampf(delta * 12.0, 0.0, 1.0))
 
 	var ads_fov := float(weapon_def["ads_fov"])
@@ -758,6 +875,10 @@ func _fire_single_shot() -> void:
 					SfxManager.play("hit_body", -6.0)
 				hit_confirmed.emit(is_headshot, broke, dmg)
 		else:
+			if collider.has_method("apply_prop_damage"):
+				collider.apply_prop_damage(float(weapon_def["body_damage"]) * damage_mult_val)
+			elif collider.has_method("apply_shot_impulse"):
+				collider.apply_shot_impulse(tracer_end, forward, float(weapon_def["body_damage"]) * 4.5)
 			_spawn_impact_spark(tracer_end, Color(1.0, 0.85, 0.4))
 
 	var tracer_start := origin + camera.global_transform.basis.x * 0.14 - camera.global_transform.basis.y * 0.08

@@ -6,7 +6,8 @@ extends Node3D
 # - Preset-driven Live Rule Summary + adaptive 2-Team / FFA actionable roster + inline segmented rule tabs
 # - Consistent 204px control grid, real color hierarchy, custom thin dark scrollbars & crisp toggles
 
-const MirroredArenaScript := preload("res://scripts/arena/mirrored_arena.gd")
+const OrbitalDepotScene := preload("res://scenes/orbital_depot.tscn")
+const OrbitalDepotScript := preload("res://scripts/arena/orbital_depot.gd")
 const MatchManagerScript := preload("res://scripts/game/match_manager.gd")
 const GameHUDScript := preload("res://scripts/ui/hud.gd")
 const GameModeConfigScript := preload("res://scripts/game/game_mode_config.gd")
@@ -32,7 +33,8 @@ const REBINDABLE_ACTIONS: Array = [
 	["jump", "Jump"],
 	["fire", "Fire"],
 	["ads", "Aim Down Sights"],
-	["reload", "Reload"]
+	["reload", "Reload"],
+	["interact", "Interact / Drive / Zipline"]
 ]
 
 # Real color hierarchy:
@@ -198,7 +200,7 @@ func _ready() -> void:
 	_capture_default_keybinds()
 	_load_settings()
 
-	arena = MirroredArenaScript.new()
+	arena = OrbitalDepotScene.instantiate()
 	add_child(arena)
 	arena.set_menu_mode(true)
 
@@ -247,13 +249,14 @@ func _process(delta: float) -> void:
 		queue_timer_label.text = "%d:%02d" % [secs / 60, secs % 60]
 
 func _update_menu_camera(delta: float) -> void:
-	menu_cam_angle += delta * 0.11
-	var is_yard: bool = arena != null and arena.current_map_id == "yard"
-	var radius := 31.0 if is_yard else 23.0
-	var height := 13.5 if is_yard else 10.5
-	var cam_pos := Vector3(cos(menu_cam_angle) * radius, height + sin(menu_cam_angle * 0.7) * 1.1, sin(menu_cam_angle) * radius)
+	menu_cam_angle += delta * 0.10
+	var focus: Dictionary = arena.get_menu_camera_focus() if (arena and arena.has_method("get_menu_camera_focus")) else {"center": Vector3(0, 4, 0), "radius": 44.0, "height": 22.0}
+	var center: Vector3 = focus["center"]
+	var radius: float = float(focus["radius"])
+	var height: float = float(focus["height"])
+	var cam_pos := Vector3(center.x + cos(menu_cam_angle) * radius, height + sin(menu_cam_angle * 0.7) * 1.4, center.z + sin(menu_cam_angle) * radius)
 	menu_camera.global_position = cam_pos
-	menu_camera.look_at(Vector3(0.0, 2.0, 0.0), Vector3.UP)
+	menu_camera.look_at(center, Vector3.UP)
 
 # --- Settings Persistence ---
 
@@ -515,7 +518,7 @@ func _select_settings_tab(idx: int) -> void:
 	for i in range(tab_buttons.size()):
 		_style_tab_btn(tab_buttons[i], i == idx)
 	# Match modal height tightly to tab content so short tabs never feel empty
-	var tab_heights := [520, 260, 520, 320]
+	var tab_heights := [520, 260, 520, 376]
 	var h: float = float(tab_heights[clampi(idx, 0, tab_heights.size() - 1)])
 	settings_panel.offset_top = -h * 0.5
 	settings_panel.offset_bottom = h * 0.5
@@ -1270,15 +1273,16 @@ func _build_rule_tabs_content() -> void:
 	# --- TAB 0: MATCH ---
 	var p_match := rule_tab_pages[0]
 
-	var s_map := _make_grid_row(p_match, "Arena Map", "Switches live behind the lobby", "map_id")
+	var s_map := _make_grid_row(p_match, "Map Slice", "Orbital Depot region sealed by laser gates", "map_id")
 	cs_map_opt = OptionButton.new()
-	cs_map_opt.add_item("Mirrored Arena")
-	cs_map_opt.add_item("Yard")
+	for sid in OrbitalDepotScript.SLICE_IDS:
+		cs_map_opt.add_item(OrbitalDepotScript.get_slice_label(sid))
 	cs_map_opt.custom_minimum_size = Vector2(CONTROL_COL_W, 32)
 	cs_map_opt.item_selected.connect(func(idx: int):
 		if lobby_syncing_ui: return
-		lobby_config.map_id = "yard" if idx == 1 else "mirrored_arena"
-		arena.load_map(lobby_config.map_id)
+		lobby_config.map_id = OrbitalDepotScript.SLICE_IDS[idx]
+		var total_p := _get_lobby_player_count()
+		arena.load_map(lobby_config.map_id, total_p)
 		_push_lobby_config()
 	)
 	s_map.add_child(cs_map_opt)
@@ -1551,8 +1555,12 @@ func _on_lobby_preset_selected(preset_id: String) -> void:
 	desired = clampi(desired, 0, maxi(0, lobby_config.max_players - humans))
 	lobby_config.bot_roster = prev_bots
 	_ensure_default_bot_roster(desired)
-	arena.load_map(lobby_config.map_id)
+	arena.load_map(lobby_config.map_id, humans + desired)
 	_push_lobby_config()
+
+func _get_lobby_player_count() -> int:
+	var humans: int = NetworkManager.current_room.get("members", []).size() if is_lobby_online else 1
+	return humans + lobby_config.bot_roster.size()
 
 func _on_reset_to_preset_pressed() -> void:
 	if is_lobby_online and not NetworkManager.is_room_host():
@@ -1562,7 +1570,7 @@ func _on_reset_to_preset_pressed() -> void:
 	var humans: int = NetworkManager.current_room.get("members", []).size() if is_lobby_online else 1
 	lobby_config.bot_roster = saved_bots
 	_ensure_default_bot_roster(clampi(saved_bots.size(), 0, maxi(0, lobby_config.max_players - humans)))
-	arena.load_map(lobby_config.map_id)
+	arena.load_map(lobby_config.map_id, _get_lobby_player_count())
 	_push_lobby_config()
 
 func _on_host_or_copy_pressed() -> void:
@@ -1643,7 +1651,8 @@ func _refresh_lobby_ui() -> void:
 		pb.disabled = not can_edit
 
 	# Sync rule controls
-	cs_map_opt.selected = 1 if lobby_config.map_id == "yard" else 0
+	var slice_idx := OrbitalDepotScript.SLICE_IDS.find(lobby_config.map_id)
+	cs_map_opt.selected = slice_idx if slice_idx >= 0 else 0
 	cs_map_opt.disabled = not can_edit
 	cs_team_mode.selected = 1 if lobby_config.team_mode == "ffa" else 0
 	cs_team_mode.disabled = not can_edit
@@ -1705,7 +1714,10 @@ func _refresh_lobby_ui() -> void:
 	var total_players := _rebuild_roster_ui(can_edit)
 
 	# Live Rule Summary Card & mismatch warning
-	var map_lbl := "YARD" if lobby_config.map_id == "yard" else "MIRRORED ARENA"
+	var resolved_slice: String = OrbitalDepotScript.resolve_slice_id(lobby_config.map_id, total_players)
+	if arena and arena.active_slice_id != resolved_slice:
+		arena.load_map(lobby_config.map_id, total_players)
+	var map_lbl: String = OrbitalDepotScript.get_slice_label(resolved_slice).to_upper()
 	var win_unit := "ROUNDS" if lobby_config.flow_type == "round" else ("SEC HILL" if lobby_config.koth_enabled else "KILLS")
 	var flow_str := "ROUND" if lobby_config.flow_type == "round" else "RESPAWN %.1fs" % lobby_config.respawn_delay_s
 	lobby_summary_lbl.text = "%s  ·  %s  ·  FIRST TO %d %s  ·  %s  ·  %d SHD / %d HP" % [
@@ -2146,6 +2158,13 @@ func _build_settings_overlay(root: Control) -> void:
 	btn_fps.toggled.connect(func(on: bool): show_fps = on; _set_toggle_visual(btn_fps, on); _save_settings(); _apply_settings())
 	r_fps_chk.add_child(btn_fps)
 
+	var r_cred := _make_grid_row(p_gen, "Credits & License", "Project 1v1 (MIT) · 3D Assets by Kenney (CC0 1.0)")
+	var cred_lbl := Label.new()
+	cred_lbl.text = "kenney.nl"
+	cred_lbl.add_theme_font_size_override("font_size", 12)
+	cred_lbl.add_theme_color_override("font_color", COL_TEXT_MUTED)
+	r_cred.add_child(cred_lbl)
+
 	var footer := HBoxContainer.new()
 	outer.add_child(footer)
 	var btn_reset := _make_btn("RESET DEFAULTS", "danger")
@@ -2249,6 +2268,7 @@ func _attach_local_player_hud() -> void:
 		local_p.stats_changed.connect(hud.update_player_stats)
 		local_p.hit_confirmed.connect(hud.flash_hitmarker)
 		local_p.took_damage.connect(hud.flash_damage_taken)
+		local_p.interact_prompt_changed.connect(hud.set_interact_prompt)
 	match_active = true
 	menu_layer.visible = false
 	hud.visible = true

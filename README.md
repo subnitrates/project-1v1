@@ -3,10 +3,12 @@
 Competitive Arena FPS and Custom Game sandbox, built in **Godot 4.8 (GDScript)**.
 
 ## Core Pillars
-- **Two Procedural Arenas:**
-  - **Mirrored Arena (46m x 32m):** 180-degree rotationally symmetrical 3-lane duel map with open center spawn sightlines, elevated center bridge, dual ramps, and flank cover.
-  - **Yard (64m x 48m):** Scaled modular arena with 4-way center hub, side catwalks, courtyard cover, and 12 tagged spawn points for 4-12 player lobbies.
-- **Data-Driven Custom Game Modes & 6 Presets:**
+- **Orbital Depot Mega-Map (7 Zones, Selectively Sliced for 2-8+ Players):**
+  - Built in Godot 4.8 using curated open-source **Kenney** 3D kits (CC0 1.0) across 7 distinct connected zones: **Central Combat Plaza**, **Elevated Catwalk Network**, **Control Interiors**, **Long-Sightline Freight Lane**, **Vertical Crane Tower**, **Slide-Only Vents**, and **Risky Skybridge**.
+  - Auto-slices by player count or lets the host pick named slices (**Full Depot 8p**, **Foundry & Catwalks 6p**, **Plaza & Tower 4p**, **Plaza Duel 2p**, **Tower Duel 2p**), visibly sealing inactive zones with glowing laser blast doors.
+- **Interactive Physics Toys & Expressive Movement:**
+  - Jump pads, angled bounce pads, destructible glass panels & breakable crates, rotating crane bridge, looping Automated Cargo Tram, drivable Spaceport Utility Carts (`E`), wall-run/wall-hop panels, ziplines (`E`), and slide-only low vents.
+- **Kenney Blaster Kit 3D Viewmodels & Data-Driven Custom Modes:**
   - **1v1 Duel:** First to 7 rounds, 3s freeze, 60s round timer, Center Overtime zone, shared weapon rotation.
   - **Team Deathmatch:** 2v2 to 6v6 respawn mode, first to 50 kills.
   - **Free-For-All:** 3-8 player FFA respawn mode, first to 25 kills, live leader pill & Tab scoreboard.

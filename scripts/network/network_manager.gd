@@ -18,6 +18,9 @@ signal remote_shot_received(peer_id: int, from_pos: Vector3, to_pos: Vector3, we
 signal remote_hit_received(attacker_peer_id: int, target_id: int, damage: float, was_headshot: bool)
 signal remote_eliminated_received(victim_peer_id: int, killer_peer_id: int, was_headshot: bool, weapon_id: String)
 signal remote_respawn_received(peer_id: int, pos: Vector3, yaw: float, weapon_id: String)
+signal remote_toy_break_received(prop_id: String)
+signal remote_prop_state_received(prop_id: String, pos: Vector3, rot: Vector3)
+signal remote_cart_state_received(cart_id: String, pos: Vector3, yaw: float, driver_id: int)
 
 const GameModeConfigScript := preload("res://scripts/game/game_mode_config.gd")
 
@@ -178,6 +181,18 @@ func send_respawn(pos: Vector3, yaw: float, weapon_id: String) -> void:
 func send_actor_respawn(actor_id: int, pos: Vector3, yaw: float, weapon_id: String) -> void:
 	if is_online_match and multiplayer.multiplayer_peer != null:
 		rpc_id(1, "_server_relay_actor_respawn", actor_id, pos, yaw, weapon_id)
+
+func send_toy_break(prop_id: String) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_toy_break", prop_id)
+
+func send_prop_state(prop_id: String, pos: Vector3, rot: Vector3) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_prop_state", prop_id, pos, rot)
+
+func send_cart_state(cart_id: String, pos: Vector3, yaw: float, driver_id: int) -> void:
+	if is_online_match and multiplayer.multiplayer_peer != null:
+		rpc_id(1, "_server_relay_cart_state", cart_id, pos, yaw, driver_id)
 
 # --- Server Peer Lifecycle ---
 
@@ -506,6 +521,30 @@ func _server_relay_actor_respawn(actor_id: int, pos: Vector3, yaw: float, weapon
 	for pid in _get_room_peers_except(sender):
 		rpc_id(pid, "_client_remote_respawn", actor_id, pos, yaw, weapon_id)
 
+@rpc("any_peer", "reliable")
+func _server_relay_toy_break(prop_id: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _get_room_peers_except(sender):
+		rpc_id(pid, "_client_remote_toy_break", prop_id)
+
+@rpc("any_peer", "unreliable_ordered")
+func _server_relay_prop_state(prop_id: String, pos: Vector3, rot: Vector3) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _get_room_peers_except(sender):
+		rpc_id(pid, "_client_remote_prop_state", prop_id, pos, rot)
+
+@rpc("any_peer", "unreliable_ordered")
+func _server_relay_cart_state(cart_id: String, pos: Vector3, yaw: float, driver_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	for pid in _get_room_peers_except(sender):
+		rpc_id(pid, "_client_remote_cart_state", cart_id, pos, yaw, driver_id)
+
 # --- Client RPC Receivers ---
 
 @rpc("authority", "reliable")
@@ -546,3 +585,15 @@ func _client_remote_eliminated(victim_peer_id: int, killer_peer_id: int, was_hea
 @rpc("authority", "reliable")
 func _client_remote_respawn(peer_id: int, pos: Vector3, yaw: float, weapon_id: String) -> void:
 	remote_respawn_received.emit(peer_id, pos, yaw, weapon_id)
+
+@rpc("authority", "reliable")
+func _client_remote_toy_break(prop_id: String) -> void:
+	remote_toy_break_received.emit(prop_id)
+
+@rpc("authority", "unreliable_ordered")
+func _client_remote_prop_state(prop_id: String, pos: Vector3, rot: Vector3) -> void:
+	remote_prop_state_received.emit(prop_id, pos, rot)
+
+@rpc("authority", "unreliable_ordered")
+func _client_remote_cart_state(cart_id: String, pos: Vector3, yaw: float, driver_id: int) -> void:
+	remote_cart_state_received.emit(cart_id, pos, yaw, driver_id)

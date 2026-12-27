@@ -9,7 +9,7 @@ const CUSTOM_PRESETS_PATH: String = "user://custom_presets.json"
 # Lobby, Teams & Win Condition
 var preset_id: String = "duel_1v1"
 var preset_name: String = "1v1 Duel"
-var map_id: String = "mirrored_arena" # "mirrored_arena", "yard"
+var map_id: String = "auto" # "auto", "full_depot", "foundry_catwalks", "plaza_tower", "plaza_duel", "tower_duel"
 var max_players: int = 2 # 2..12
 var team_mode: String = "2_team" # "2_team", "ffa"
 var friendly_fire: bool = false
@@ -148,7 +148,7 @@ static func duel_1v1():
 	var c = new()
 	c.preset_id = "duel_1v1"
 	c.preset_name = "1v1 Duel"
-	c.map_id = "mirrored_arena"
+	c.map_id = "plaza_duel"
 	c.max_players = 2
 	c.team_mode = "2_team"
 	c.flow_type = "round"
@@ -163,7 +163,7 @@ static func team_deathmatch():
 	var c = new()
 	c.preset_id = "tdm"
 	c.preset_name = "Team Deathmatch"
-	c.map_id = "yard"
+	c.map_id = "auto"
 	c.max_players = 8
 	c.team_mode = "2_team"
 	c.flow_type = "respawn"
@@ -178,7 +178,7 @@ static func free_for_all():
 	var c = new()
 	c.preset_id = "ffa"
 	c.preset_name = "Free-For-All"
-	c.map_id = "yard"
+	c.map_id = "auto"
 	c.max_players = 8
 	c.team_mode = "ffa"
 	c.flow_type = "respawn"
@@ -193,7 +193,7 @@ static func gun_game():
 	var c = new()
 	c.preset_id = "gun_game"
 	c.preset_name = "Gun Game"
-	c.map_id = "yard"
+	c.map_id = "auto"
 	c.max_players = 8
 	c.team_mode = "ffa"
 	c.flow_type = "respawn"
@@ -209,7 +209,7 @@ static func sniper_instagib():
 	var c = new()
 	c.preset_id = "instagib"
 	c.preset_name = "Sniper Instagib"
-	c.map_id = "mirrored_arena"
+	c.map_id = "tower_duel"
 	c.max_players = 8
 	c.team_mode = "ffa"
 	c.flow_type = "respawn"
@@ -230,7 +230,7 @@ static func king_of_the_hill():
 	var c = new()
 	c.preset_id = "koth"
 	c.preset_name = "King of the Hill"
-	c.map_id = "yard"
+	c.map_id = "auto"
 	c.max_players = 8
 	c.team_mode = "2_team"
 	c.flow_type = "respawn"

@@ -51,11 +51,17 @@ func _ready() -> void:
 	NetworkManager.remote_eliminated_received.connect(_on_remote_eliminated)
 	NetworkManager.remote_respawn_received.connect(_on_remote_respawn)
 	NetworkManager.room_peer_left.connect(_on_room_peer_left)
+	NetworkManager.remote_toy_break_received.connect(_on_remote_toy_break)
+	NetworkManager.remote_prop_state_received.connect(_on_remote_prop_state)
+	NetworkManager.remote_cart_state_received.connect(_on_remote_cart_state)
 
 func start_offline_match(p_arena: Node3D, p_config, player_name: String = "You", bot_difficulty: int = 1, sensitivity: float = 0.0022, fov: float = 85.0, local_start_team: int = 0) -> void:
 	arena = p_arena
 	config = p_config.duplicate_config()
-	arena.load_map(config.map_id)
+	var total_est: int = 1 + (config.bot_roster.size() if not config.bot_roster.is_empty() else maxi(1, config.bot_fill_count))
+	arena.load_map(config.map_id, total_est)
+	if arena.has_method("reset_all_toys"):
+		arena.reset_all_toys()
 	_reset_match_containers()
 
 	local_player_id = 0
@@ -95,7 +101,11 @@ func start_offline_match(p_arena: Node3D, p_config, player_name: String = "You",
 func start_online_room_match(p_arena: Node3D, room_data: Dictionary, sensitivity: float = 0.0022, fov: float = 85.0) -> void:
 	arena = p_arena
 	config = GameModeConfigScript.from_dict(room_data.get("mode_config", {}))
-	arena.load_map(config.map_id)
+	var members_arr: Array = room_data.get("members", [])
+	var bot_est: int = config.bot_roster.size() if not config.bot_roster.is_empty() else config.bot_fill_count
+	arena.load_map(config.map_id, members_arr.size() + bot_est)
+	if arena.has_method("reset_all_toys"):
+		arena.reset_all_toys()
 	_reset_match_containers()
 
 	local_player_id = NetworkManager.local_peer_id
@@ -195,6 +205,8 @@ func stop_match() -> void:
 	respawn_timers.clear()
 	if arena:
 		arena.set_overtime_active(false)
+		if arena.has_method("reset_all_toys"):
+			arena.reset_all_toys()
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 	_clear_players()
 
@@ -252,6 +264,8 @@ func _start_next_round() -> void:
 	last_countdown_sec = int(ceil(config.round_freeze_s)) + 1
 	if arena:
 		arena.set_overtime_active(false)
+		if arena.has_method("reset_all_toys"):
+			arena.reset_all_toys()
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 
 	# Deterministic opening spawns for 1v1 Duel; dynamic for 3+ players
@@ -611,6 +625,8 @@ func _enter_round_end(local_won: bool, reason: String) -> void:
 	SfxManager.play("round_win" if local_won else "round_loss", -6.0)
 	if arena:
 		arena.set_overtime_active(false)
+		if arena.has_method("reset_all_toys"):
+			arena.reset_all_toys()
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 	_emit_state()
 
@@ -651,6 +667,8 @@ func _finish_respawn_match() -> void:
 	respawn_timers.clear()
 	if arena:
 		arena.set_overtime_active(false)
+		if arena.has_method("reset_all_toys"):
+			arena.reset_all_toys()
 	overtime_progress_changed.emit(false, "", 0.0, -1)
 
 	var rows := _build_scoreboard_rows()
@@ -710,6 +728,18 @@ func _on_remote_respawn(peer_id: int, pos: Vector3, yaw: float, weapon_id: Strin
 	if rem and rem.is_remote_networked:
 		var xf := Transform3D(Basis(Vector3.UP, yaw), pos)
 		rem.reset_for_round(xf, weapon_id, config.spawn_protection_s)
+
+func _on_remote_toy_break(prop_id: String) -> void:
+	if arena and arena.has_method("apply_remote_toy_break"):
+		arena.apply_remote_toy_break(prop_id)
+
+func _on_remote_prop_state(prop_id: String, pos: Vector3, rot: Vector3) -> void:
+	if arena and arena.has_method("apply_remote_prop_state"):
+		arena.apply_remote_prop_state(prop_id, pos, rot)
+
+func _on_remote_cart_state(cart_id: String, pos: Vector3, yaw: float, driver_id: int) -> void:
+	if arena and arena.has_method("apply_remote_cart_state"):
+		arena.apply_remote_cart_state(cart_id, pos, yaw, driver_id)
 
 func _on_room_peer_left(peer_id: int, _room_data: Dictionary) -> void:
 	if not players_by_id.has(peer_id):
