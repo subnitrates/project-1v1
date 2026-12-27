@@ -262,11 +262,12 @@ func _rebuild_opponent_visuals() -> void:
 	visor_mat.emission = Color(1.0, 0.76, 0.16)
 	visor_mat.emission_energy_multiplier = 1.8
 
-	# Articulated Pelvis Pivot (y = 0.90 standing)
+	# Articulated Pelvis Pivot (y = 0.90 standing; offset slightly back for local player so legs never clip camera)
 	rig_pelvis = Node3D.new()
-	rig_pelvis.position = Vector3(0.0, 0.90, 0.0)
+	rig_pelvis.position = Vector3(0.0, 0.90, 0.14 if is_local else 0.0)
 	character_visuals.add_child(rig_pelvis)
-	_add_part(rig_pelvis, Vector3(0, 0.0, 0), Vector3(0.38, 0.16, 0.24), trim_mat)
+	if not is_local:
+		_add_part(rig_pelvis, Vector3(0, 0.0, 0), Vector3(0.38, 0.16, 0.24), trim_mat)
 
 	# Left & Right Articulated Legs (visible even for local player when looking down!)
 	rig_left_leg = Node3D.new()
@@ -279,9 +280,10 @@ func _rebuild_opponent_visuals() -> void:
 	rig_pelvis.add_child(rig_right_leg)
 	_build_leg_limb(rig_right_leg, undersuit_mat, armor_mat, trim_mat)
 
-	# Articulated Torso Pivot
+	# Articulated Torso Pivot (hidden for local camera so chest armor never blocks bottom of screen!)
 	rig_torso = Node3D.new()
 	rig_torso.position = Vector3(0.0, 0.08, 0.0)
+	rig_torso.visible = not is_local
 	rig_pelvis.add_child(rig_torso)
 	# Tactical armored chest + abdominal core + shoulder pauldrons
 	_add_part(rig_torso, Vector3(0, 0.16, 0), Vector3(0.36, 0.26, 0.22), undersuit_mat)
