@@ -16,10 +16,10 @@ signal interact_prompt_changed(prompt: String)
 
 const BLASTER_MODELS: Dictionary = {
 	"assault_rifle": "res://assets/kenney/blasters/blaster-g.glb",
-	"battle_rifle": "res://assets/kenney/blasters/blaster-k.glb",
-	"sniper": "res://assets/kenney/blasters/blaster-m.glb",
+	"battle_rifle": "res://assets/kenney/blasters/blaster-m.glb",
+	"sniper": "res://assets/kenney/blasters/blaster-e.glb",
 	"hand_cannon": "res://assets/kenney/blasters/blaster-b.glb",
-	"smg": "res://assets/kenney/blasters/blaster-e.glb"
+	"smg": "res://assets/kenney/blasters/blaster-k.glb"
 }
 
 const WALK_SPEED: float = 7.4

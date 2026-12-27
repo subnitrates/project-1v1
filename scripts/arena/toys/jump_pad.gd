@@ -37,7 +37,7 @@ func _build_visuals() -> void:
 		var scene: PackedScene = load(glb_path)
 		if scene:
 			var inst := scene.instantiate()
-			inst.scale = Vector3(pad_radius * 1.4, 1.0, pad_radius * 1.4)
+			inst.scale = Vector3(pad_radius * 2.1, 1.3, pad_radius * 2.1)
 			add_child(inst)
 
 	var ring := MeshInstance3D.new()
