@@ -1,3 +1,4 @@
+@tool
 extends StaticBody3D
 class_name DestructibleProp
 
@@ -68,7 +69,8 @@ func apply_prop_damage(dmg: float, from_network: bool = false) -> void:
 	if current_hp <= 0.0:
 		_shatter(from_network)
 	elif not from_network:
-		SfxManager.play("hit_body", -10.0, 1.35 if is_glass else 0.75)
+		var sfx := get_node_or_null("/root/SfxManager")
+		if sfx: sfx.play("hit_body", -10.0, 1.35 if is_glass else 0.75)
 
 func force_break_from_network() -> void:
 	if not is_broken:
@@ -80,10 +82,12 @@ func _shatter(from_network: bool) -> void:
 		visual_root.visible = false
 	if col_shape:
 		col_shape.set_deferred("disabled", true)
-	SfxManager.play("shield_break" if is_glass else "damage_taken", -5.0, 1.25 if is_glass else 0.75)
+	var sfx := get_node_or_null("/root/SfxManager")
+	if sfx: sfx.play("shield_break" if is_glass else "damage_taken", -5.0, 1.25 if is_glass else 0.75)
 	_spawn_debris()
-	if not from_network and NetworkManager.is_online_match and not prop_id.is_empty():
-		NetworkManager.send_toy_break(prop_id)
+	var net := get_node_or_null("/root/NetworkManager")
+	if not from_network and net and net.is_online_match and not prop_id.is_empty():
+		net.send_toy_break(prop_id)
 	broken.emit(prop_id)
 
 func _spawn_debris() -> void:

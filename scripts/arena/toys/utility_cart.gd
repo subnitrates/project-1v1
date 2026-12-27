@@ -1,3 +1,4 @@
+@tool
 extends CharacterBody3D
 class_name UtilityCart
 
@@ -64,14 +65,17 @@ func enter_cart(p: Node3D, pid: int) -> void:
 func exit_cart() -> Vector3:
 	driver = null
 	driver_id = -1
-	if NetworkManager.is_online_match:
-		NetworkManager.send_cart_state(cart_id, global_position, rotation.y, -1)
+	var net := get_node_or_null("/root/NetworkManager")
+	if net and net.is_online_match:
+		net.send_cart_state(cart_id, global_position, rotation.y, -1)
 	return global_position + transform.basis.x * 2.1 + Vector3(0.0, 0.6, 0.0)
 
 func get_driver_seat_pos() -> Vector3:
 	return global_position + Vector3(0.0, 0.9, 0.0) - transform.basis.z * 0.45
 
 func _physics_process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
 	if is_remote_driven:
 		global_position = global_position.lerp(remote_pos, clampf(delta * 14.0, 0.0, 1.0))
 		rotation.y = lerp_angle(rotation.y, remote_yaw, clampf(delta * 14.0, 0.0, 1.0))
@@ -113,11 +117,12 @@ func _physics_process(delta: float) -> void:
 			elif obj and obj != driver and obj.has_method("apply_launch_impulse"):
 				obj.apply_launch_impulse((-col.get_normal() * flat_spd * 1.1) + Vector3(0, 6.5, 0))
 
-	if driver != null and NetworkManager.is_online_match:
+	var net := get_node_or_null("/root/NetworkManager")
+	if driver != null and net and net.is_online_match:
 		net_sync_accum += delta
 		if net_sync_accum >= 0.05:
 			net_sync_accum = 0.0
-			NetworkManager.send_cart_state(cart_id, global_position, rotation.y, driver_id)
+			net.send_cart_state(cart_id, global_position, rotation.y, driver_id)
 
 func apply_remote_cart_state(pos: Vector3, yaw: float, rem_driver_id: int) -> void:
 	if driver != null:

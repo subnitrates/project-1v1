@@ -1,3 +1,4 @@
+@tool
 extends AnimatableBody3D
 class_name MovingPlatform
 
@@ -60,6 +61,8 @@ func _precompute_path() -> void:
 		total_path_len += d
 
 func _physics_process(_delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
 	var t := float(Time.get_ticks_msec()) * 0.001
 	if motion_mode == "rotate_y":
 		rotation.y = fmod(t * speed, TAU)

@@ -1,3 +1,4 @@
+@tool
 extends RigidBody3D
 class_name PhysicsCrate
 
@@ -18,6 +19,7 @@ func _ready() -> void:
 	mass = 22.0
 	linear_damp = 0.35
 	angular_damp = 0.55
+	freeze = Engine.is_editor_hint()
 	_build_crate()
 
 func _build_crate() -> void:
@@ -50,16 +52,20 @@ func apply_shot_impulse(hit_pos: Vector3, dir: Vector3, force: float = 160.0) ->
 	apply_impulse(dir.normalized() * force, hit_pos - global_position)
 
 func _physics_process(delta: float) -> void:
-	if NetworkManager.is_online_match and NetworkManager.is_room_host() and not prop_id.is_empty():
+	if Engine.is_editor_hint():
+		return
+	var net := get_node_or_null("/root/NetworkManager")
+	if net and net.is_online_match and net.is_room_host() and not prop_id.is_empty():
 		sync_accum += delta
 		if sync_accum >= 0.08:
 			sync_accum = 0.0
 			if global_position.distance_squared_to(last_sent_pos) > 0.01:
 				last_sent_pos = global_position
-				NetworkManager.send_prop_state(prop_id, global_position, rotation)
+				net.send_prop_state(prop_id, global_position, rotation)
 
 func apply_remote_prop_state(pos: Vector3, rot: Vector3) -> void:
-	if NetworkManager.is_room_host():
+	var net := get_node_or_null("/root/NetworkManager")
+	if net and net.is_room_host():
 		return
 	global_position = global_position.lerp(pos, 0.45)
 	rotation = rot

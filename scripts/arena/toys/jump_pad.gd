@@ -1,3 +1,4 @@
+@tool
 extends Area3D
 class_name JumpPad
 
@@ -15,9 +16,10 @@ var recent_bodies: Dictionary = {} # instance_id -> float
 func _ready() -> void:
 	collision_layer = 0
 	collision_mask = 1
-	monitoring = true
+	monitoring = not Engine.is_editor_hint()
 	monitorable = false
-	body_entered.connect(_on_body_entered)
+	if not Engine.is_editor_hint():
+		body_entered.connect(_on_body_entered)
 	_build_visuals()
 
 func _build_visuals() -> void:
@@ -55,6 +57,8 @@ func _build_visuals() -> void:
 	add_child(ring)
 
 func _process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
 	for k in recent_bodies.keys():
 		recent_bodies[k] -= delta
 		if recent_bodies[k] <= 0.0:
@@ -66,9 +70,10 @@ func _on_body_entered(body: Node3D) -> void:
 		return
 	recent_bodies[bid] = cooldown_s
 
+	var sfx := get_node_or_null("/root/SfxManager")
 	if body.has_method("apply_launch_impulse"):
 		body.apply_launch_impulse(launch_velocity)
-		SfxManager.play("jump", -6.0, 1.35)
+		if sfx: sfx.play("jump", -6.0, 1.35)
 	elif body is RigidBody3D:
 		body.linear_velocity = launch_velocity * 0.85
-		SfxManager.play("jump", -10.0, 1.2)
+		if sfx: sfx.play("jump", -10.0, 1.2)

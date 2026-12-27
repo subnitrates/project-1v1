@@ -1,3 +1,4 @@
+@tool
 extends Node3D
 class_name Zipline
 
@@ -29,7 +30,10 @@ func _build_cable() -> void:
 	cable.material_override = mat
 	add_child(cable)
 	cable.position = point_a.lerp(point_b, 0.5)
-	cable.look_at(to_global(point_b), Vector3.UP)
+	if is_inside_tree():
+		cable.look_at(to_global(point_b), Vector3.UP)
+	else:
+		cable.look_at_from_position(point_a.lerp(point_b, 0.5), point_b, Vector3.UP)
 
 	var post_mat := StandardMaterial3D.new()
 	post_mat.albedo_color = Color(0.20, 0.24, 0.30)
