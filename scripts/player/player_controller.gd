@@ -144,6 +144,8 @@ var bot_strafe_dir: float = 1.0
 var bot_decision_timer: float = 0.0
 var bot_fire_delay: float = 0.0
 var bot_jump_timer: float = 2.0
+var bot_slide_cooldown: float = 2.5
+var bot_crouch_timer: float = 0.0
 
 # Scene nodes
 var head: Node3D
@@ -1171,6 +1173,9 @@ func _process_bot_ai(delta: float) -> void:
 
 	var target := _pick_bot_target()
 	if frozen or target == null:
+		is_ads = false
+		is_crouching = false
+		is_sprinting_now = false
 		velocity.x = move_toward(velocity.x, 0.0, 15.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 15.0 * delta)
 		move_and_slide()
@@ -1180,14 +1185,26 @@ func _process_bot_ai(delta: float) -> void:
 	if bot_decision_timer <= 0.0:
 		bot_decision_timer = randf_range(0.55, 1.45) if bot_difficulty >= 1 else randf_range(1.1, 2.0)
 		bot_strafe_dir = -1.0 if randf() < 0.5 else 1.0
+		# Sweaty bots occasionally crouch-strafe mid-fight
+		if bot_difficulty == 2 and slide_timer <= 0.0 and randf() < 0.35:
+			bot_crouch_timer = randf_range(0.45, 1.1)
+
+	if bot_crouch_timer > 0.0:
+		bot_crouch_timer -= delta
+	if bot_slide_cooldown > 0.0:
+		bot_slide_cooldown -= delta
 
 	var to_target := target.global_position - global_position
 	var flat_dir := Vector3(to_target.x, 0.0, to_target.z)
 	var dist := flat_dir.length()
 	if dist > 0.1:
 		var look_yaw := atan2(-flat_dir.x, -flat_dir.z)
-		var turn_spd := 4.5 + float(bot_difficulty) * 3.0
+		var turn_spd := 4.5 + float(bot_difficulty) * 3.2
 		rotation.y = lerp_angle(rotation.y, look_yaw, clampf(delta * turn_spd, 0.0, 1.0))
+		if head:
+			var dy := (target.global_position.y + 1.2) - (global_position.y + 1.5)
+			var desired_pitch := clampf(atan2(dy, dist), -0.7, 0.7)
+			head.rotation.x = lerpf(head.rotation.x, desired_pitch, clampf(delta * 10.0, 0.0, 1.0))
 
 	var move_dir := Vector3.ZERO
 	if dist > 15.0:
@@ -1198,11 +1215,35 @@ func _process_bot_ai(delta: float) -> void:
 	if move_dir.length() > 0.01:
 		move_dir = move_dir.normalized()
 
-	var bot_speed := WALK_SPEED * move_speed_mult_val * (0.68 + float(bot_difficulty) * 0.16)
-	velocity.x = move_toward(velocity.x, move_dir.x * bot_speed, 16.0 * delta)
-	velocity.z = move_toward(velocity.z, move_dir.z * bot_speed, 16.0 * delta)
+	# Sweaty bots sprint to close distance and trigger tactical slides!
+	var bot_sprinting := bot_difficulty >= 2 and dist > 10.0 and not is_ads and slide_timer <= 0.0 and bot_crouch_timer <= 0.0
+	if bot_difficulty >= 2 and slide_enabled_val and is_on_floor() and slide_timer <= 0.0 and bot_slide_cooldown <= 0.0 and dist > 6.5 and dist < 24.0:
+		slide_timer = SLIDE_DURATION
+		slide_dir = move_dir if move_dir.length() > 0.1 else flat_dir.normalized()
+		bot_slide_cooldown = randf_range(2.2, 4.2)
+		bot_crouch_timer = 0.0
+		is_crouching = false
+		SfxManager.play("slide", clampf(-8.0 - dist * 0.35, -24.0, -8.0))
 
-	if bot_difficulty >= 1 and is_on_floor():
+	if slide_timer > 0.0:
+		slide_timer -= delta
+		is_crouching = false
+		is_sprinting_now = false
+		var t := slide_timer / SLIDE_DURATION
+		var cur_slide_spd := lerpf(WALK_SPEED * 0.85 * move_speed_mult_val, SLIDE_SPEED * move_speed_mult_val, t)
+		velocity.x = slide_dir.x * cur_slide_spd
+		velocity.z = slide_dir.z * cur_slide_spd
+	else:
+		is_crouching = bot_crouch_timer > 0.0 and is_on_floor()
+		is_sprinting_now = bot_sprinting
+		var spd_base := CROUCH_SPEED if is_crouching else (SPRINT_SPEED if bot_sprinting else WALK_SPEED)
+		var bot_speed := spd_base * move_speed_mult_val * (0.68 + float(bot_difficulty) * 0.16)
+		velocity.x = move_toward(velocity.x, move_dir.x * bot_speed, 16.0 * delta)
+		velocity.z = move_toward(velocity.z, move_dir.z * bot_speed, 16.0 * delta)
+
+	_set_capsule_height(1.05 if (slide_timer > 0.0 or is_crouching) else 1.76)
+
+	if bot_difficulty >= 1 and is_on_floor() and slide_timer <= 0.0:
 		bot_jump_timer -= delta
 		if bot_jump_timer <= 0.0:
 			bot_jump_timer = randf_range(1.6, 3.4) if bot_difficulty == 2 else randf_range(3.0, 5.5)
@@ -1217,18 +1258,27 @@ func _process_bot_ai(delta: float) -> void:
 	query.exclude = [get_rid()]
 	var hit := space.intersect_ray(query)
 
-	if not hit.is_empty() and hit["collider"] == target:
+	var has_los := (not hit.is_empty() and hit["collider"] == target)
+	# Sweaty bots visibly ADS when engaging with LOS (and not reloading/sliding)
+	is_ads = has_los and not is_reloading and slide_timer <= 0.0 and (bot_difficulty == 2 or (bot_difficulty == 1 and dist > 12.0))
+
+	if has_los and not is_reloading:
+		if ammo <= 0 and not infinite_ammo_val:
+			_start_reload()
+			return
 		bot_fire_delay -= delta
 		if bot_fire_delay <= 0.0 and fire_cooldown <= 0.0:
 			var rpm := float(weapon_def["rpm"])
 			var min_cd := 0.45 - float(bot_difficulty) * 0.12
 			fire_cooldown = maxf(60.0 / rpm, min_cd)
-			bot_fire_delay = randf_range(0.08, 0.25) if bot_difficulty == 2 else randf_range(0.22, 0.48)
+			bot_fire_delay = randf_range(0.08, 0.24) if bot_difficulty == 2 else randf_range(0.22, 0.48)
 			_bot_fire_at(eye, target_chest, target)
 	else:
 		bot_fire_delay = 0.22
 
 func _bot_fire_at(eye: Vector3, target_pos: Vector3, target: PlayerController) -> void:
+	if not infinite_ammo_val:
+		ammo = maxi(0, ammo - 1)
 	var dist_to_player := eye.distance_to(target_pos)
 	var vol_db := clampf(-5.0 - dist_to_player * 0.45, -24.0, -5.0)
 	SfxManager.play("shoot_" + weapon_id, vol_db, randf_range(0.92, 1.04))
